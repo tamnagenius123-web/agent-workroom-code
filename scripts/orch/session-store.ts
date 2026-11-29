@@ -2,16 +2,19 @@ import { open, readFile, rename, rm } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { acquireJournalLock } from './journal-lock.ts';
 import {
-  SessionHold, assertProposal, cancelTask, canonical, checkpointRun, continueRun, createTask, emptyLedger, invalidateTask,
-  markEffectSending, prepareToolEffect, quiesceRun, reserveEffect, seal, settleEffect, snapshotTask, unknownEffect,
-  type ContinueInput, type ContinuationResult, type CreateTaskInput, type EffectView, type LedgerState, type ReserveInput,
-  type RunPin, type TaskSnapshot, type ToolEffectRequest,
+  SessionHold, assertProposal, cancelTask, canonical, checkpointRun, claimSlice, continueRun, createTask, emptyLedger, invalidateTask,
+  markEffectSending, prepareToolEffect, quiesceRun, reserveEffect, reserveSlice, seal, settleEffect, snapshotTask,
+  unknownEffect, writeDocument, type ContinueInput, type ContinuationResult, type CreateTaskInput, type EffectView,
+  type LedgerState, type ReserveInput, type RunPin, type SliceClaim, type SliceInput, type TaskSnapshot, type ToolEffectRequest,
 } from './session-ledger.ts';
 
 export interface SessionClock { now(): number; uuid(): string }
 export interface SessionStore {
   create(input: CreateTaskInput): Promise<void>;
   reserve(input: ReserveInput): Promise<EffectView>;
+  reserveSlice(input: SliceInput): Promise<EffectView>;
+  claimSlice(input: SliceInput): Promise<SliceClaim>;
+  writeDocument(name: string, key: string, body: string): Promise<{ replayed: boolean }>;
   markSending(runId: string, epoch: number, effectId: string): Promise<void>;
   settle(effectId: string, result: Record<string, unknown>, verified: boolean): Promise<void>;
   unknown(effectId: string): Promise<void>;
@@ -47,6 +50,11 @@ abstract class SessionStoreBase implements SessionStore {
   protected now(): number { return clockNow(this.clock.now); }
   async create(input: CreateTaskInput): Promise<void> { await this.transaction((state) => { createTask(state, input, this.now()); }); }
   async reserve(input: ReserveInput): Promise<EffectView> { return this.transaction((state) => reserveEffect(state, input, this.now())); }
+  async reserveSlice(input: SliceInput): Promise<EffectView> { return this.transaction((state) => reserveSlice(state, input, this.now())); }
+  async claimSlice(input: SliceInput): Promise<SliceClaim> { return this.transaction((state) => claimSlice(state, input, this.now())); }
+  async writeDocument(name: string, key: string, body: string): Promise<{ replayed: boolean }> {
+    return this.transaction((state) => writeDocument(state, name, key, body));
+  }
   async markSending(runId: string, epoch: number, effectId: string): Promise<void> {
     await this.transaction((state) => { markEffectSending(state, runId, epoch, effectId, this.now()); });
   }
