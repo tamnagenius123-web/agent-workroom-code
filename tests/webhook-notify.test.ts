@@ -87,7 +87,13 @@ test('wakeAuthFrom and wakeAuthHeader enforce exact URL pin and per-invocation i
   assert.deepEqual(wakeAuthHeader(wakeAuthFrom({}), 'agent:grok', url), {});
   assert.deepEqual(wakeAuthHeader(wakeAuthFrom({ GROK_WAKE_KEY: 'k1' }), 'agent:grok', url), {});
   const dotsUrl = 'https://agent-workroom-dots-wake.example.workers.dev/wake';
-  const auth = wakeAuthFrom({ GROK_WAKE_KEY: 'k1', GROK_WAKE_URL: url, DOTS_WAKE_KEY: 'd1', DOTS_WAKE_URL: dotsUrl });
+  const ryanUrl = 'https://wake.example.test/hook/grok-ryan';
+  assert.deepEqual(wakeAuthHeader(wakeAuthFrom({ GROK_RYAN_WAKE_TOKEN: 'r1' }), 'agent:grok-ryan', ryanUrl), {});
+  const auth = wakeAuthFrom({
+    GROK_WAKE_KEY: 'k1', GROK_WAKE_URL: url,
+    DOTS_WAKE_KEY: 'd1', DOTS_WAKE_URL: dotsUrl,
+    GROK_RYAN_WAKE_TOKEN: 'r1', GROK_RYAN_WAKE_URL: ryanUrl,
+  });
   assert.deepEqual(wakeAuthHeader(auth, 'agent:grok', url), { Authorization: 'Bearer k1' });
   assert.deepEqual(wakeAuthHeader(auth, 'agent:grok', url + '?x=1'), {});
   assert.deepEqual(wakeAuthHeader(auth, 'agent:muse', url), {});
@@ -95,7 +101,10 @@ test('wakeAuthFrom and wakeAuthHeader enforce exact URL pin and per-invocation i
   assert.deepEqual(wakeAuthHeader(auth, 'agent:dots', dotsUrl), { Authorization: 'Bearer d1' });
   assert.deepEqual(wakeAuthHeader(auth, 'agent:dots', url), {});
   assert.deepEqual(wakeAuthHeader(auth, 'agent:grok', dotsUrl), {});
-  assert.ok(Object.isFrozen(auth) && Object.isFrozen(auth['agent:grok']));
+  assert.deepEqual(wakeAuthHeader(auth, 'agent:grok-ryan', ryanUrl), { Authorization: 'Bearer r1' });
+  assert.deepEqual(wakeAuthHeader(auth, 'agent:grok-ryan', url), {});
+  assert.deepEqual(wakeAuthHeader(auth, 'agent:grok', ryanUrl), {});
+  assert.ok(Object.isFrozen(auth) && Object.isFrozen(auth['agent:grok']) && Object.isFrozen(auth['agent:grok-ryan']));
 
   const fakeDb = (id: string): Database => {
     const stmt = (sql: string) => ({
