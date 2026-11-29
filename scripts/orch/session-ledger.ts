@@ -70,7 +70,7 @@ type EffectRecord = z.infer<typeof effectSchema>;
 
 export interface EffectView {
   id: string; task_id: string; run_id: string; state: EffectRecord['state'];
-  reserved_units: number; input_digest: string; result_digest: string | null; result: Record<string, unknown> | null;
+  reserved_units: number; input_digest: string; input_json: string; result_digest: string | null; result: Record<string, unknown> | null;
 }
 export interface TaskSnapshot { task: TaskSession; runs: RunRecord[]; effects: EffectView[]; events: z.infer<typeof eventSchema>[] }
 export interface CreateTaskInput {
@@ -78,6 +78,8 @@ export interface CreateTaskInput {
   catalog: ToolManifest[]; fuel: number; cap_units: number; deadline_ms: number; tool_grants: string[];
 }
 export interface ReserveInput { run_id: string; epoch: number; effect_id: string; tool: ToolManifest; inputs: Record<string, unknown> }
+export interface SliceInput { run_id: string; epoch: number; effect_id: string; units: number; inputs: Record<string, unknown> }
+export interface SliceClaim { owned: boolean; effect_id: string; state: EffectRecord['state'] }
 export interface ContinueInput {
   predecessor: string; epoch: number; checkpoint_digest: string; pin: RunPin; catalog: ToolManifest[];
   successor?: string; key?: string;
@@ -182,7 +184,7 @@ function effectView(effect: EffectRecord): EffectView {
 }
 function viewBase(effect: EffectRecord): Omit<EffectView, 'result' | 'result_digest'> {
   return { id: effect.id, task_id: effect.task_id, run_id: effect.run_id, state: effect.state,
-    reserved_units: effect.reserved_units, input_digest: effect.input_digest };
+    reserved_units: effect.reserved_units, input_digest: effect.input_digest, input_json: effect.input_json };
 }
 function charge(task: TaskSession, units: number): void {
   if (task.fuel < 1 || task.spent_units + units > task.cap_units) throw new SessionHold('task_budget');
@@ -252,6 +254,50 @@ export function markEffectSending(state: LedgerState, runId: string, epoch: numb
   if (!effect || effect.run_id !== runId || effect.state !== 'reserved') throw new SessionHold('effect_not_reserved');
   effect.state = 'sending';
   appendEvent(state, task.id, 'sending', { effect_id: id });
+}
+/** Host slice. Unlike a tool reserve, other slices on the same task may already be in flight.
+ * The task cap still rejects a slice that would make spent cost exceed the task budget. */
+export function reserveSlice(state: LedgerState, input: SliceInput, now: number): EffectView {
+  const effectId = read(idempotencyKey, input.effect_id, 'invalid_idempotency_key');
+  const units = read(positive, input.units, 'invalid_input');
+  const encoded = canonical(objectValue(input.inputs, 'invalid_input'));
+  if (Buffer.byteLength(encoded, 'utf8') > 65536) throw new SessionHold('input_size');
+  const { task, run } = loadPair(state, read(ident, input.run_id, 'invalid_input'), read(positive, input.epoch, 'invalid_input'), now, 'dispatch');
+  const current = state.effects[effectId];
+  if (current) {
+    if (current.run_id !== run.id || current.input_digest !== digest(encoded) || current.reserved_units !== units) {
+      throw new SessionHold('effect_key_conflict');
+    }
+    return effectView(current);
+  }
+  charge(task, units);
+  const effect: EffectRecord = { id: effectId, task_id: task.id, run_id: run.id, tool_digest: digest('host-slice'),
+    input_digest: digest(encoded), input_json: encoded, state: 'reserved', reserved_units: units, result_json: null, result_digest: null };
+  state.effects[effectId] = effect;
+  appendEvent(state, task.id, 'reserved', { effect_id: effectId, input: effect.input_digest, units });
+  return effectView(effect);
+}
+/** One transaction owns the send. A caller that finds the effect already sending does not dispatch again. */
+export function claimSlice(state: LedgerState, input: SliceInput, now: number): SliceClaim {
+  const view = reserveSlice(state, input, now);
+  const effect = state.effects[view.id];
+  if (!effect) throw new SessionHold('unknown_effect');
+  if (effect.state !== 'reserved') return { owned: false, effect_id: effect.id, state: effect.state };
+  markEffectSending(state, input.run_id, input.epoch, effect.id, now);
+  return { owned: true, effect_id: effect.id, state: 'sending' };
+}
+export function writeDocument(state: LedgerState, name: string, key: string, body: string): { replayed: boolean } {
+  const docName = read(ident, name, 'invalid_input');
+  const docKey = read(idempotencyKey, key, 'invalid_idempotency_key');
+  if (body.length > 65536) throw new SessionHold('invalid_input');
+  const bodySha = digest(body);
+  const existing = state.documents[docName];
+  if (existing) {
+    if (existing.key !== docKey || existing.body !== body || existing.body_sha256 !== bodySha) throw new SessionHold('document_conflict');
+    return { replayed: true };
+  }
+  state.documents[docName] = { key: docKey, body, body_sha256: bodySha };
+  return { replayed: false };
 }
 export function prepareToolEffect(state: LedgerState, input: ReserveInput, now: number): PreparedToolEffect {
   const effect = reserveNew(state, input, now);
