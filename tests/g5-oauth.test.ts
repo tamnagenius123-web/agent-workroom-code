@@ -20,7 +20,7 @@ async function applyFixture(db: Database) {
   await db.batch(statements.map(statement => db.prepare(statement)));
 }
 
-type WorkerResponse = { status: number; text(): Promise<string>; json(): Promise<unknown> };
+type WorkerResponse = { status: number; headers: { get(name: string): string | null }; text(): Promise<string>; json(): Promise<unknown> };
 type WorkerFetch = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string | URLSearchParams }) => Promise<WorkerResponse>;
 
 async function mcp(fetch: WorkerFetch, access: string, id: number) {
@@ -40,6 +40,23 @@ async function mcp(fetch: WorkerFetch, access: string, id: number) {
     }),
   });
   return { status: response.status, body: await response.json() };
+}
+
+// The newest protocol uses per-request metadata, not the legacy initialize handshake.
+async function legacyRpc(fetch: WorkerFetch, access: string, message: object, headers: Record<string, string> = {}) {
+  const response = await fetch(RESOURCE, {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + access,
+      'content-type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+      ...headers,
+    },
+    body: JSON.stringify({ jsonrpc: '2.0', ...message }),
+  });
+  const text = await response.text();
+  const payload = text.split('\n').find(line => line.startsWith('data: '))?.slice(6) ?? text;
+  return { status: response.status, body: payload ? JSON.parse(payload) : undefined, response };
 }
 
 async function tokenRequest(fetch: WorkerFetch, body: URLSearchParams) {
@@ -130,6 +147,37 @@ test('authorize, token, and /mcp whoami use the live OAuth handlers', async () =
     const whoBody = who.body as { result: { isError: boolean; structuredContent: { data: { principal_id: string } } } };
     assert.equal(whoBody.result.isError, false);
     assert.equal(whoBody.result.structuredContent.data.principal_id, 'agent:muse');
+
+    const initialize = {
+      id: 3,
+      method: 'initialize',
+      params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'workroom-fixture', version: '1.0.0' } },
+    };
+    const incompatible = await legacyRpc(call, tokens.access_token, initialize, {
+      'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': 'initialize',
+    });
+    assert.equal(incompatible.status, 400);
+    assert.equal(incompatible.body.error.code, -32020);
+
+    const legacy = await legacyRpc(call, tokens.access_token, initialize);
+    assert.equal(legacy.status, 200);
+    assert.equal(legacy.response.headers.get('Mcp-Session-Id'), null);
+    assert.equal(legacy.body.result.protocolVersion, '2025-11-25');
+    assert.equal(legacy.body.result.serverInfo.name, 'agent-workroom');
+    assert.ok(legacy.body.result.capabilities.tools);
+
+    const legacyHeaders = { 'MCP-Protocol-Version': '2025-11-25' };
+    const ready = await legacyRpc(call, tokens.access_token, { method: 'notifications/initialized' }, legacyHeaders);
+    assert.equal(ready.status, 202);
+    const list = await legacyRpc(call, tokens.access_token, { id: 4, method: 'tools/list' }, legacyHeaders);
+    assert.equal(list.status, 200);
+    assert.ok(list.body.result.tools.some((tool: { name: string }) => tool.name === 'workroom_whoami'));
+    const legacyWho = await legacyRpc(call, tokens.access_token, {
+      id: 5, method: 'tools/call',
+      params: { name: 'workroom_whoami', arguments: { schema_version: '1' } },
+    }, legacyHeaders);
+    assert.equal(legacyWho.status, 200);
+    assert.equal(legacyWho.body.result.structuredContent.data.principal_id, 'agent:muse');
 
     const wrong = await tokenRequest(call, new URLSearchParams({
       grant_type: 'authorization_code',
