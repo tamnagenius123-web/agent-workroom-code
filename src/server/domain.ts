@@ -77,16 +77,24 @@ export class Workroom {
       meta: { count: page.length, has_more, peek: input.peek, mentions_only: !!input.mentions_only, advanced: !input.peek && last > after, first_read: !cur } };
   }
 
+  // Oldest first by default. order="desc" pages from the newest message backwards; its cursors
+  // use a separate kind so an ascending cursor can never be replayed as a descending one.
   async read(input: Read) {
     await this.authorize(input.room);
     const scope={room:input.room};
-    const after=input.cursor?(await this.g2.cursors.load<{after:number}>(input.cursor,'room',scope)).after:0;
-    const rows = (await this.db.prepare(`SELECT *
+    const desc=input.order==='desc', kind=desc?'room_desc':'room';
+    const rows = desc
+      ? (await this.db.prepare(`SELECT *
+      FROM message_current WHERE room_id=? AND seq<? ORDER BY seq DESC LIMIT ?`)
+        .bind(ROOM, input.cursor?(await this.g2.cursors.load<{before:number}>(input.cursor,kind,scope)).before:Number.MAX_SAFE_INTEGER, input.limit + 1)
+        .all<Message & { seq: number }>()).results
+      : (await this.db.prepare(`SELECT *
       FROM message_current WHERE room_id=? AND seq>? ORDER BY seq LIMIT ?`)
-      .bind(ROOM, after, input.limit + 1).all<Message & { seq: number }>()).results;
+        .bind(ROOM, input.cursor?(await this.g2.cursors.load<{after:number}>(input.cursor,kind,scope)).after:0, input.limit + 1)
+        .all<Message & { seq: number }>()).results;
     const has_more = rows.length > input.limit;
     const page = rows.slice(0, input.limit);
-    const next_cursor = has_more ? await this.g2.cursors.save('room',scope,{after:page.at(-1)!.seq}):null;
+    const next_cursor = has_more ? await this.g2.cursors.save(kind,scope,desc?{before:page.at(-1)!.seq}:{after:page.at(-1)!.seq}):null;
     return { data: { messages: await this.withMentions(page.map(({seq:_,...message})=>{void _;return message;})) },
       meta: { next_cursor, has_more } };
   }
