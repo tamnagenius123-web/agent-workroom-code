@@ -67,6 +67,8 @@ export const readSchema = baseSchema.extend({
   room: z.string().min(1).max(128), cursor: z.string().max(256).optional(),
   limit: z.number().int().min(1).max(100).default(50),
 }).strict();
+// workroom_room_read only: order="desc" starts at the newest message and pages backwards.
+export const roomReadSchema = readSchema.extend({ order: z.enum(['asc', 'desc']).default('asc') }).strict();
 export const textSchema = z.string().min(1).refine(s => s.trim().length > 0, 'Text is blank')
   .refine(s => utf8.encode(s).length <= 32768, 'Text exceeds 32 KiB')
   .refine(s => !s.includes('\0') && s.isWellFormed(), 'Invalid Unicode text');
@@ -81,7 +83,7 @@ export const operationSchema = baseSchema.extend({
   operation: z.enum(['message.post','thread.create','message.revise','inbox.ack','task.create','task.claim','task.renew','task.submit','task.cancel','task.approve','task.request_changes']), idempotency_key: keySchema,
 }).strict();
 export type Post = z.infer<typeof postSchema>;
-export type Read = z.infer<typeof readSchema>;
+export type Read = z.infer<typeof readSchema> & { order?: 'asc' | 'desc' };
 export interface Message { id: string; room_id: string; actor_id: string; text: string; format: string; created_at: string }
 export interface Stored { message: Message; operation: { type: 'message.post'; idempotency_key: string } }
 export interface Meta { request_id: string; schema_version: string; server_time: string; [key: string]: unknown }
