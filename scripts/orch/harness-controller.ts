@@ -5,7 +5,7 @@ import { FAILURE_CLASSES, type FailureClass } from './failure-class.ts';
 
 /**
  * Observation vocabulary for the rule controller: the single failure taxonomy
- * from failure-class.ts. The aliases are kept for existing importers.
+ * from failure-class.ts (LOCAL_* names kept as aliases of it).
  */
 export const LOCAL_FAILURE_CLASSES = FAILURE_CLASSES;
 export type LocalFailureClass = FailureClass;
