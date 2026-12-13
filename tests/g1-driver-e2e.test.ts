@@ -14,7 +14,7 @@ const BETA = { Authorization: 'Bearer local-beta-fixture' };
 const ENDPOINT = digest('http://127.0.0.1');
 
 type Mode = 'ok' | 'lost' | 'costly' | 'late' | 'over_hold';
-interface Provider { mode: Mode; chat: number; gen: number; released?: boolean; onChat?: () => Promise<void>; blocked: string[] }
+interface Provider { mode: Mode; chat: number; gen: number; released?: boolean; cost?: number; onChat?: () => Promise<void>; blocked: string[] }
 function provider(mode: Mode): Provider { return { mode, chat: 0, gen: 0, blocked: [] }; }
 function outbound(p: Provider) {
   return async (request: Request): Promise<Response> => {
@@ -29,7 +29,7 @@ function outbound(p: Provider) {
       // 'costly' reports 5 USD for one call: far above the 845 micro-USD hold and the cap.
       // 'late' hides the cost (404) until released, then reports 5 USD. 'over_hold' reports 1000 micro-USD: above the hold, far below the cap.
       if (p.mode === 'late' && !p.released) return new Response('not yet', { status: 404 });
-      const total = p.mode === 'costly' || p.mode === 'late' ? 5 : p.mode === 'over_hold' ? 0.001 : 0.000021;
+      const total = p.cost !== undefined ? p.cost : p.mode === 'costly' || p.mode === 'late' ? 5 : p.mode === 'over_hold' ? 0.001 : 0.000021;
       return Response.json({ data: { id: 'gen-e2e', total_cost: total, tokens_prompt: 4, tokens_completion: 2, provider_name: 'mock', model: 'z-ai/glm-5.3-flash' } });
     }
     p.blocked.push(request.method + ' ' + request.url);
@@ -403,7 +403,7 @@ test('R2 late cost: cost unknown first, reconcile returns 5 USD, disposition is 
       body: JSON.stringify({ schema_version: '1', run_id: a.run_id }) });
     const body = await rep.json() as { data?: { disposition: string; state: string; failure: string | null } };
     assert.equal(rep.status, 200, JSON.stringify(body));
-    assert.equal(body.data?.disposition, 'FAIL', JSON.stringify(body));
+      assert.equal(body.data?.disposition, 'FAIL', JSON.stringify(body));
     const row = (await one<RunRow>(app, 'SELECT * FROM execution_runs WHERE run_id=?', a.run_id))!;
     assert.equal(row.state, 'rejected');
     assert.equal(row.failure, 'spend_over_hold');
@@ -451,3 +451,63 @@ test('R4 within-cap over-hold (default policy, owner may change): actual above t
     assert.deepEqual(await all(app, 'SELECT micro_usd,flag FROM budget_actuals'), [{ micro_usd: 1000, flag: 'over_budget' }]);
   } finally { await app.close(); }
 });
+
+// F1/F2: crash-window resumes of an over-hold run. The run is first driven to the honest over_budget settle (rejected),
+// then forged back to a mid-run checkpoint (as if the process died after the settle) and resumed through the worker.
+async function forgeCheckpoint(app: App, runId: string, step: 'tool' | 'artifact') {
+  await app.db.prepare('DELETE FROM execution_receipts WHERE run_id=?').bind(runId).all();
+  if (step === 'artifact') {
+    await app.db.prepare(`INSERT INTO messages(id,room_id,actor_id,text,format,created_at) SELECT 'art_forged','room_main',principal_id,'hello from model','text','2026-12-13T00:00:00.000Z' FROM execution_runs WHERE run_id=?`).bind(runId).all();
+    await app.db.prepare("UPDATE execution_runs SET artifact_id='art_forged' WHERE run_id=?").bind(runId).all();
+  }
+  await app.db.prepare('UPDATE execution_runs SET state=?,failure=NULL,receipt_id=NULL WHERE run_id=?').bind(step, runId).all();
+  await app.db.prepare('UPDATE execution_checkpoints SET checkpoint_step=? WHERE run_id=?').bind(step, runId).all();
+}
+for (const step of ['tool', 'artifact'] as const) {
+  test(`F1 resume from ${step} checkpoint of an over-hold run is FAIL spend_over_hold, never PASS` + (step === 'tool' ? ', and publishes no artifact (F2)' : ''), async () => {
+    const p = provider('costly');
+    const app = await open(p);
+    try {
+      const r = rig(app);
+      assert.equal((await drive(r)).disposition, 'HOLD');
+      const a = r.journal().attempts[0]!;
+      const msgs = () => n(app, "SELECT COUNT(*) AS n FROM messages WHERE actor_id=?", r.journal().principal_id);
+      const before = await msgs();
+      await forgeCheckpoint(app, a.run_id, step);
+      const forgedMsgs = await msgs();
+      const rep = await app.mf.dispatchFetch(ROOT + '/execution-runs/resume', { method: 'POST', headers: { ...ALPHA, 'Content-Type': 'application/json' }, body: JSON.stringify(a.envelope) });
+      const body = await rep.json() as { data?: { state: string; failure: string | null; disposition: string } };
+      assert.equal(rep.status, 200, JSON.stringify(body));
+      assert.equal(body.data?.disposition, 'FAIL', JSON.stringify(body));
+      assert.equal(body.data?.failure, 'spend_over_hold', JSON.stringify(body));
+      const row = (await one<RunRow>(app, 'SELECT * FROM execution_runs WHERE run_id=?', a.run_id))!;
+      assert.equal(row.state, 'rejected'); assert.equal(row.failure, 'spend_over_hold');
+      assert.equal(await n(app, 'SELECT COUNT(*) AS n FROM execution_receipts WHERE run_id=? AND disposition=?', a.run_id, 'PASS'), 0);
+      assert.equal(await msgs(), forgedMsgs, 'resume published no new artifact message (before=' + before + ')');
+      assert.equal(p.chat, 1);
+    } finally { await app.close(); }
+  });
+}
+
+for (const [label, cost, expectPass] of [['actual == hold (845)', 0.000845, true], ['actual == hold + 1 (846)', 0.000846, false]] as const) {
+  test(`boundary: ${label} ${expectPass ? 'passes with flag null' : 'fails spend_over_hold'}`, async () => {
+    const p = provider('ok'); p.cost = cost;
+    const app = await open(p);
+    try {
+      const r = rig(app);
+      const summary = await drive(r);
+      const a = r.journal().attempts[0]!;
+      const row = (await one<RunRow>(app, 'SELECT * FROM execution_runs WHERE run_id=?', a.run_id))!;
+      const act = await all<{ micro_usd: number; flag: string | null }>(app, 'SELECT micro_usd,flag FROM budget_actuals');
+      if (expectPass) {
+        assert.equal(summary.disposition, 'AWAITING_REVIEW', JSON.stringify(summary));
+        assert.deepEqual(act, [{ micro_usd: 845, flag: null }]);
+        assert.equal(row.state, 'settled');
+      } else {
+        assert.equal(summary.disposition, 'HOLD', JSON.stringify(summary));
+        assert.deepEqual(act, [{ micro_usd: 846, flag: 'over_budget' }]);
+        assert.equal(row.state, 'rejected'); assert.equal(row.failure, 'spend_over_hold');
+      }
+    } finally { await app.close(); }
+  });
+}
