@@ -12,6 +12,12 @@ import { edgeCanonical, itemCanonical, sha256Hex, type EdgeCanonFields, type Ite
 
 const REASON_MAX = 4000;
 const REFUSED = 'Review was not stored. The reviewer must be listed, must not be the proposer, the target must be pending, and the digest must match the content.';
+// REVIEW-REFUSAL-REASON: after the conditional batch stores nothing, name the cause to the caller.
+// The batch stays the only authority; these reads only choose the message. Each one tells the
+// caller about itself or about a target state review_prepare already shows.
+const NOT_LISTED = 'Review was not stored: you are not a listed memory reviewer.';
+const OWN_PROPOSAL = 'Review was not stored: you proposed this target, and a proposer cannot review it.';
+const NOT_PENDING = 'Review was not stored: the target is no longer pending.';
 const ITEM_COLUMNS = `id, room_id, kind, tier, title, body, source_message_id, source_version, proposed_by, review_state, valid_from, valid_until, created_at`;
 const EDGE_COLUMNS = `id, src_id, dst_id, type, proposed_by, review_state, created_at`;
 // One fault per target kind for missing, other-room and rejected ids, so callers cannot tell them apart.
@@ -97,6 +103,16 @@ function row<T>(out: { results: T[] }[], index: number): T | undefined {
   return out[index]?.results[0];
 }
 
+/** The fault for a review the batch did not store: listed reviewer first, then proposer, then pending. */
+async function refusal(db: Database, table: 'memory_items' | 'memory_edges', id: string, reviewerId: string): Promise<Fault> {
+  const listed = await db.prepare('SELECT 1 AS n FROM memory_reviewers WHERE principal_id=?').bind(reviewerId).first<{ n: number }>();
+  if (!listed) return new Fault('INVALID_INPUT', NOT_LISTED);
+  const target = await db.prepare(`SELECT proposed_by, review_state FROM ${table} WHERE id=?`).bind(id).first<{ proposed_by: string; review_state: ReviewState }>();
+  if (target && target.proposed_by === reviewerId) return new Fault('INVALID_INPUT', OWN_PROPOSAL);
+  if (target && target.review_state !== 'pending') return new Fault('INVALID_INPUT', NOT_PENDING);
+  return new Fault('INVALID_INPUT', REFUSED);
+}
+
 /** Approve or reject one pending item. The write is a single batch. */
 export async function reviewItem(db: Database, reviewer: string, id: string, verdict: Verdict, reason: string, digest: string): Promise<MemoryItem> {
   const reviewerId = ident(reviewer, 'reviewer');
@@ -136,7 +152,7 @@ export async function reviewItem(db: Database, reviewer: string, id: string, ver
       .bind(itemId, state, reviewId, itemId),
   ]);
   const saved = row(out, 2);
-  if (!saved) throw new Fault('INVALID_INPUT', REFUSED);
+  if (!saved) throw await refusal(db, 'memory_items', itemId, reviewerId);
   return saved;
 }
 
@@ -194,6 +210,6 @@ export async function reviewEdge(db: Database, reviewer: string, id: string, ver
       .bind(edgeId, state, reviewId, edgeId),
   ]);
   const saved = row(out, 3);
-  if (!saved) throw new Fault('INVALID_INPUT', REFUSED);
+  if (!saved) throw await refusal(db, 'memory_edges', edgeId, reviewerId);
   return saved;
 }
