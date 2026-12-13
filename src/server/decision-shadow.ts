@@ -1,8 +1,9 @@
 // Shadow judgments on the worker request path. The HTTP response is already
 // fixed before this runs. DECISION_LIVE_ENABLED stays false, and this caller
 // also forces mode shadow and live false, so a verdict is never applied.
+// DECISION_SHADOW_PAID_ENABLED stays false, so the shadow spends nothing.
 
-import { DECISION_LIVE_ENABLED } from '../decision/config.ts';
+import { DECISION_LIVE_ENABLED, DECISION_SHADOW_PAID_ENABLED } from '../decision/config.ts';
 import { applyOutcome, decide, type DecisionLedger } from '../decision/decide.ts';
 import { DECISIONS_URL } from '../decision/jev-client.ts';
 import { CHAT_URL, GENERATION_URL, type FetchLike } from '../decision/llm-fallback.ts';
@@ -69,9 +70,22 @@ async function ledgerOrNone(db: Database, cap: number): Promise<DecisionLedger |
   }
 }
 
+export interface ShadowOptions {
+  /**
+   * Allow the paid model path. Defaults to DECISION_SHADOW_PAID_ENABLED (false).
+   * The worker never passes this, so production follows the code constant.
+   */
+  paid?: boolean;
+}
+
 /** Records one t2 shadow judgment. The returned verdict is not an instruction to the caller. */
-export async function shadowClaim(env: ShadowEnv, unitId: string, fetchImpl: FetchLike = fetch): Promise<{ applied: false; verdict: string }> {
+export async function shadowClaim(env: ShadowEnv, unitId: string, fetchImpl: FetchLike = fetch, options: ShadowOptions = {}): Promise<{ applied: false; verdict: string }> {
   if (DECISION_LIVE_ENABLED) throw new Error('decision live flag is not shadow');
+  const paid = options.paid ?? DECISION_SHADOW_PAID_ENABLED;
+  // Without key, fetch and ledger, decide() records a rule-only judgment: no request, no reservation.
+  const spend = paid
+    ? { apiKey: env.OPENROUTER_API_KEY, fetchImpl: openRouterFetch(fetchImpl), ledger: await ledgerOrNone(env.DB, capOf(env)) }
+    : { apiKey: undefined, fetchImpl: undefined, ledger: undefined };
   const result = await decide({
     point: 't2.rebalance',
     unit_id: unitId,
@@ -79,9 +93,7 @@ export async function shadowClaim(env: ShadowEnv, unitId: string, fetchImpl: Fet
     candidates: [],
     mode: 'shadow',
     config: { live: false },
-    apiKey: env.OPENROUTER_API_KEY,
-    fetchImpl: openRouterFetch(fetchImpl),
-    ledger: await ledgerOrNone(env.DB, capOf(env)),
+    ...spend,
     store: createTolerantJudgmentStore(env.DB),
     recordId: `jdg_${crypto.randomUUID()}`,
   });
