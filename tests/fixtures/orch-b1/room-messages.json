@@ -1,0 +1,417 @@
+[
+  {
+    "id": "rm-001",
+    "ts": "2026-10-28T09:00:00.000Z",
+    "text": "mina: Claimed ORCH-A1 so two dispatchers cannot hold one unit together."
+  },
+  {
+    "id": "rm-002",
+    "ts": "2026-10-28T09:01:00.000Z",
+    "text": "mina: An expired heartbeat releases the lease so another worker can pick the unit up."
+  },
+  {
+    "id": "rm-003",
+    "ts": "2026-10-28T09:02:00.000Z",
+    "text": "jun: Do not write a synthetic summary. Retrieval has to quote the raw transcript."
+  },
+  {
+    "id": "rm-004",
+    "ts": "2026-10-28T09:03:00.000Z",
+    "text": "jun: OpenRouter spend stays inside the twenty dollar cap."
+  },
+  {
+    "id": "rm-005",
+    "ts": "2026-10-28T09:04:00.000Z",
+    "text": "sol: The provisioner creates one worktree and one branch per lane, with a log beside them."
+  },
+  {
+    "id": "rm-006",
+    "ts": "2026-10-28T09:05:00.000Z",
+    "text": "sol: The author of a unit must never be the verifier for that same unit."
+  },
+  {
+    "id": "rm-007",
+    "ts": "2026-10-28T09:06:00.000Z",
+    "text": "ari: Reserve the migration number in the registry before adding a sql file."
+  },
+  {
+    "id": "rm-008",
+    "ts": "2026-10-28T09:07:00.000Z",
+    "text": "ari: Daytona on github is archived. The hosted sandbox API still answers."
+  },
+  {
+    "id": "rm-009",
+    "ts": "2026-10-28T09:08:00.000Z",
+    "text": "mina: Nightly consolidation sets superseded_by and defaults to dry-run. Rows stay put."
+  },
+  {
+    "id": "rm-010",
+    "ts": "2026-10-28T09:09:00.000Z",
+    "text": "jun: Pick the role from the catalog. There is no fixed builder reviewer pair."
+  },
+  {
+    "id": "rm-011",
+    "ts": "2026-10-28T09:10:00.000Z",
+    "text": "sol: A claim without a predicted outcome and a spec is rejected."
+  },
+  {
+    "id": "rm-012",
+    "ts": "2026-10-28T09:11:00.000Z",
+    "text": "ari: The prewarmed sandbox pool kills a process whose rss exceeds the budget."
+  },
+  {
+    "id": "rm-013",
+    "ts": "2026-10-28T09:12:00.000Z",
+    "text": "mina: The finish hook enqueues verify for the exact pushed sha. A mismatch is rejected."
+  },
+  {
+    "id": "rm-014",
+    "ts": "2026-10-28T09:13:00.000Z",
+    "text": "jun: Use dots dispatch. Do not write a new openrouter client."
+  },
+  {
+    "id": "rm-015",
+    "ts": "2026-10-28T09:14:00.000Z",
+    "text": "sol: Incremental checks cover the diff. The full suite is still required before merge."
+  },
+  {
+    "id": "rm-016",
+    "ts": "2026-10-28T09:15:00.000Z",
+    "text": "ari: The verify queue alarm fires when depth exceeds twice the builder count."
+  },
+  {
+    "id": "rm-017",
+    "ts": "2026-10-28T09:16:00.000Z",
+    "text": "mina: An agent definition is a markdown prompt, a tool manifest, and an eval file."
+  },
+  {
+    "id": "rm-018",
+    "ts": "2026-10-28T09:17:00.000Z",
+    "text": "jun: Second take on ORCH-A1 was refused while the heartbeat was still fresh."
+  },
+  {
+    "id": "rm-019",
+    "ts": "2026-10-28T09:18:00.000Z",
+    "text": "sol: OpenRouter returned 429. The retry must remain inside the twenty dollar cap."
+  },
+  {
+    "id": "rm-020",
+    "ts": "2026-10-28T09:19:00.000Z",
+    "text": "ari: Worktree on lane two is dirty. Admission refused another branch on that lane."
+  },
+  {
+    "id": "rm-021",
+    "ts": "2026-10-28T09:20:00.000Z",
+    "text": "mina: Verifier claude-3 is not the author of this unit."
+  },
+  {
+    "id": "rm-022",
+    "ts": "2026-10-28T09:21:00.000Z",
+    "text": "jun: Registry already lists 0077 as used. That migration number stays taken."
+  },
+  {
+    "id": "rm-023",
+    "ts": "2026-10-28T09:22:00.000Z",
+    "text": "sol: Hosted daytona sandbox returned 200. Treat the archived repo as read-only."
+  },
+  {
+    "id": "rm-024",
+    "ts": "2026-10-28T09:23:00.000Z",
+    "text": "ari: Dry-run of nightly consolidation printed superseded_by and wrote nothing."
+  },
+  {
+    "id": "rm-025",
+    "ts": "2026-10-28T09:24:00.000Z",
+    "text": "mina: Catalog lookup failed closed. No builder or reviewer was hardcoded."
+  },
+  {
+    "id": "rm-026",
+    "ts": "2026-10-28T09:25:00.000Z",
+    "text": "jun: Predicted outcome on the claim was recall above the baseline. The spec names the fixture."
+  },
+  {
+    "id": "rm-027",
+    "ts": "2026-10-28T09:26:00.000Z",
+    "text": "sol: Pushed sha abc123. The finish hook queued that same sha."
+  },
+  {
+    "id": "rm-028",
+    "ts": "2026-10-28T09:27:00.000Z",
+    "text": "ari: Diff checks were green. The full suite before merge is still red elsewhere."
+  },
+  {
+    "id": "rm-029",
+    "ts": "2026-10-28T09:28:00.000Z",
+    "text": "mina: Three builders and a queue depth of four. Under the twice line, so the alarm stays quiet."
+  },
+  {
+    "id": "rm-030",
+    "ts": "2026-10-28T09:29:00.000Z",
+    "text": "jun: The eval file rejected a definition whose tool manifest field was missing."
+  },
+  {
+    "id": "rm-031",
+    "ts": "2026-10-28T09:30:00.000Z",
+    "text": "sol: Someone proposed another openrouter client. dispatch already exists, so it was declined."
+  },
+  {
+    "id": "rm-032",
+    "ts": "2026-10-28T09:31:00.000Z",
+    "text": "ari: Pool holds two idle worktrees. Acquire beat a cold sandbox start and rss stayed under budget."
+  },
+  {
+    "id": "rm-033",
+    "ts": "2026-10-28T09:32:00.000Z",
+    "text": "mina: Queued sha did not match the pushed sha. The finish hook path rejected the mismatch."
+  },
+  {
+    "id": "rm-034",
+    "ts": "2026-10-28T09:33:00.000Z",
+    "text": "jun: Sharding cut wall time. Incremental diff selection is not a substitute for the full suite before merge."
+  },
+  {
+    "id": "rm-035",
+    "ts": "2026-10-28T09:34:00.000Z",
+    "text": "sol: Alarm drill used five builders and eleven queued jobs. The verify queue alarm fired."
+  },
+  {
+    "id": "rm-036",
+    "ts": "2026-10-28T09:35:00.000Z",
+    "text": "ari: Same tool manifest for every runner. The prompt is markdown and the eval file is attached."
+  },
+  {
+    "id": "rm-037",
+    "ts": "2026-10-28T09:36:00.000Z",
+    "text": "mina: Keep the raw transcript as evidence. A synthetic summary would drop the message id."
+  },
+  {
+    "id": "rm-038",
+    "ts": "2026-10-28T09:37:00.000Z",
+    "text": "jun: Fresh heartbeat means the lease stays held. Do not treat a live holder as expired."
+  },
+  {
+    "id": "rm-039",
+    "ts": "2026-10-28T09:38:00.000Z",
+    "text": "mina: Read the quota ledger export and post the remaining figure."
+  },
+  {
+    "id": "rm-040",
+    "ts": "2026-10-28T09:39:00.000Z",
+    "text": "jun: Attach the wasm fence digest beside the receipt."
+  },
+  {
+    "id": "rm-041",
+    "ts": "2026-10-28T09:40:00.000Z",
+    "text": "sol: Store the bloom shard token with the artifact."
+  },
+  {
+    "id": "rm-042",
+    "ts": "2026-10-28T09:41:00.000Z",
+    "text": "bot: board says quota is red"
+  },
+  {
+    "id": "rm-043",
+    "ts": "2026-10-28T09:42:00.000Z",
+    "text": "bot: seeing quota again on the board"
+  },
+  {
+    "id": "rm-044",
+    "ts": "2026-10-28T09:43:00.000Z",
+    "text": "bot: see quota"
+  },
+  {
+    "id": "rm-045",
+    "ts": "2026-10-28T09:44:00.000Z",
+    "text": "bot: quota ping from the checker"
+  },
+  {
+    "id": "rm-046",
+    "ts": "2026-10-28T09:45:00.000Z",
+    "text": "bot: quota now"
+  },
+  {
+    "id": "rm-047",
+    "ts": "2026-10-28T09:46:00.000Z",
+    "text": "bot: operator asked to raise quota"
+  },
+  {
+    "id": "rm-048",
+    "ts": "2026-10-28T09:47:00.000Z",
+    "text": "bot: status ledger export row is fine"
+  },
+  {
+    "id": "rm-049",
+    "ts": "2026-10-28T09:48:00.000Z",
+    "text": "bot: status ledger export row looks fine"
+  },
+  {
+    "id": "rm-050",
+    "ts": "2026-10-28T09:49:00.000Z",
+    "text": "bot: status ledger export row stayed fine"
+  },
+  {
+    "id": "rm-051",
+    "ts": "2026-10-28T09:50:00.000Z",
+    "text": "bot: status ledger export row still fine"
+  },
+  {
+    "id": "rm-052",
+    "ts": "2026-10-28T09:51:00.000Z",
+    "text": "bot: status ledger export row reads fine"
+  },
+  {
+    "id": "rm-053",
+    "ts": "2026-10-28T09:52:00.000Z",
+    "text": "bot: status ledger export row remains fine"
+  },
+  {
+    "id": "rm-054",
+    "ts": "2026-10-28T09:53:00.000Z",
+    "text": "bot: status ledger export row checks out"
+  },
+  {
+    "id": "rm-055",
+    "ts": "2026-10-28T09:54:00.000Z",
+    "text": "bot: status ledger export row holds steady"
+  },
+  {
+    "id": "rm-056",
+    "ts": "2026-10-28T09:55:00.000Z",
+    "text": "bot: board says wasm is red"
+  },
+  {
+    "id": "rm-057",
+    "ts": "2026-10-28T09:56:00.000Z",
+    "text": "bot: seeing wasm again on the board"
+  },
+  {
+    "id": "rm-058",
+    "ts": "2026-10-28T09:57:00.000Z",
+    "text": "bot: see wasm"
+  },
+  {
+    "id": "rm-059",
+    "ts": "2026-10-28T09:58:00.000Z",
+    "text": "bot: wasm ping from the checker"
+  },
+  {
+    "id": "rm-060",
+    "ts": "2026-10-28T09:59:00.000Z",
+    "text": "bot: wasm now"
+  },
+  {
+    "id": "rm-061",
+    "ts": "2026-10-28T10:00:00.000Z",
+    "text": "bot: operator asked to raise wasm"
+  },
+  {
+    "id": "rm-062",
+    "ts": "2026-10-28T10:01:00.000Z",
+    "text": "bot: status fence digest row is fine"
+  },
+  {
+    "id": "rm-063",
+    "ts": "2026-10-28T10:02:00.000Z",
+    "text": "bot: status fence digest row looks fine"
+  },
+  {
+    "id": "rm-064",
+    "ts": "2026-10-28T10:03:00.000Z",
+    "text": "bot: status fence digest row stayed fine"
+  },
+  {
+    "id": "rm-065",
+    "ts": "2026-10-28T10:04:00.000Z",
+    "text": "bot: status fence digest row still fine"
+  },
+  {
+    "id": "rm-066",
+    "ts": "2026-10-28T10:05:00.000Z",
+    "text": "bot: status fence digest row reads fine"
+  },
+  {
+    "id": "rm-067",
+    "ts": "2026-10-28T10:06:00.000Z",
+    "text": "bot: status fence digest row remains fine"
+  },
+  {
+    "id": "rm-068",
+    "ts": "2026-10-28T10:07:00.000Z",
+    "text": "bot: status fence digest row checks out"
+  },
+  {
+    "id": "rm-069",
+    "ts": "2026-10-28T10:08:00.000Z",
+    "text": "bot: status fence digest row holds steady"
+  },
+  {
+    "id": "rm-070",
+    "ts": "2026-10-28T10:09:00.000Z",
+    "text": "bot: board says bloom is red"
+  },
+  {
+    "id": "rm-071",
+    "ts": "2026-10-28T10:10:00.000Z",
+    "text": "bot: seeing bloom again on the board"
+  },
+  {
+    "id": "rm-072",
+    "ts": "2026-10-28T10:11:00.000Z",
+    "text": "bot: see bloom"
+  },
+  {
+    "id": "rm-073",
+    "ts": "2026-10-28T10:12:00.000Z",
+    "text": "bot: bloom ping from the checker"
+  },
+  {
+    "id": "rm-074",
+    "ts": "2026-10-28T10:13:00.000Z",
+    "text": "bot: bloom now"
+  },
+  {
+    "id": "rm-075",
+    "ts": "2026-10-28T10:14:00.000Z",
+    "text": "bot: operator asked to raise bloom"
+  },
+  {
+    "id": "rm-076",
+    "ts": "2026-10-28T10:15:00.000Z",
+    "text": "bot: status shard token row is fine"
+  },
+  {
+    "id": "rm-077",
+    "ts": "2026-10-28T10:16:00.000Z",
+    "text": "bot: status shard token row looks fine"
+  },
+  {
+    "id": "rm-078",
+    "ts": "2026-10-28T10:17:00.000Z",
+    "text": "bot: status shard token row stayed fine"
+  },
+  {
+    "id": "rm-079",
+    "ts": "2026-10-28T10:18:00.000Z",
+    "text": "bot: status shard token row still fine"
+  },
+  {
+    "id": "rm-080",
+    "ts": "2026-10-28T10:19:00.000Z",
+    "text": "bot: status shard token row reads fine"
+  },
+  {
+    "id": "rm-081",
+    "ts": "2026-10-28T10:20:00.000Z",
+    "text": "bot: status shard token row remains fine"
+  },
+  {
+    "id": "rm-082",
+    "ts": "2026-10-28T10:21:00.000Z",
+    "text": "bot: status shard token row checks out"
+  },
+  {
+    "id": "rm-083",
+    "ts": "2026-10-28T10:22:00.000Z",
+    "text": "bot: status shard token row holds steady"
+  }
+]
