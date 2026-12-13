@@ -342,6 +342,7 @@ test('per-action thresholds stay in code and can move one question', async () =>
 });
 
 test('jev error falls through to the chat model, then the rule, and never to a decision model', async () => {
+  // Chat leg fails closed: z-ai/glm-5.3 is unpinned (PM-Q16A-DECIDE-PIN-PRECHECK-20261213). PM unit ROSTER-REFRESH-PIN restores chat-leg success coverage.
   const secret = 'user-secret';
   const { fetchImpl, calls } = scripted(url => {
     if (url === DECISIONS_URL) {
@@ -353,7 +354,8 @@ test('jev error falls through to the chat model, then the rule, and never to a d
   const { ledger, log } = fakeLedger();
   const store = new MemoryJudgmentStore();
   const result = await decide({ ...base(), fetchImpl, ledger, store });
-  assert.deepEqual(calls.map(call => call.url), [DECISIONS_URL, CHAT_URL]);
+  assert.deepEqual(calls.map(call => call.url), [DECISIONS_URL]);
+  assert.equal(log.reserve.filter(row => row.attempt_id.endsWith('-llm')).length, 0);
   assert.equal(calls.some(call => call.body.includes(DECIDER_SHADOW_MODEL) || call.body.includes('jev-router') || call.body.includes('jev-latest')), false);
   assert.equal(result.verdict, 'fallback_rule');
   assert.equal(result.provider_path, 'rule');
@@ -365,6 +367,7 @@ test('jev error falls through to the chat model, then the rule, and never to a d
   assert.equal(store.rows[0]?.answer_json, null);
 });
 test('a 500 is not stored as a noul no', async () => {
+  // Chat leg fails closed: z-ai/glm-5.3 is unpinned (PM-Q16A-DECIDE-PIN-PRECHECK-20261213). PM unit ROSTER-REFRESH-PIN restores chat-leg success coverage.
   const { fetchImpl, calls } = scripted(url => {
     if (url === DECISIONS_URL) return jsonResponse(500, { error: { message: 'upstream', code: 500 } });
     if (url === CHAT_URL) return jsonResponse(500, { error: { message: 'nope' } });
@@ -372,7 +375,9 @@ test('a 500 is not stored as a noul no', async () => {
   });
   const { ledger, log } = fakeLedger();
   const result = await decide({ ...base(), fetchImpl, ledger });
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 1);
+  assert.equal(calls.filter(call => call.url === CHAT_URL).length, 0);
+  assert.equal(log.reserve.filter(row => row.attempt_id.endsWith('-llm')).length, 0);
   assert.equal(result.verdict, 'fallback_rule');
   assert.equal(result.answer, null);
   assert.equal(log.pending.some(row => row.reason.startsWith('decision:')), true);
@@ -396,21 +401,23 @@ test('an unpinned chat model refuses before any hold or fetch on the chat leg (P
 });
 
 test('a chat error carrying a generation remains held for reconciliation', async () => {
-  const { fetchImpl } = scripted(url => {
+  // Chat leg fails closed: z-ai/glm-5.3 is unpinned (PM-Q16A-DECIDE-PIN-PRECHECK-20261213). PM unit ROSTER-REFRESH-PIN restores chat-leg success coverage.
+  const { fetchImpl, calls } = scripted(url => {
     if (url === DECISIONS_URL) return jsonResponse(400, { error: { message: 'invalid', code: 'invalid_criteria' } });
     if (url === CHAT_URL) return jsonResponse(400, { id: 'gen-uncertain', error: { message: 'response failed' } });
     throw new Error(url);
   });
   const { ledger, log } = fakeLedger();
   const result = await decide({ ...base(), fetchImpl, ledger });
-  const chatHold = log.reserve.find(row => row.attempt_id.endsWith('-llm'));
-  assert.ok(chatHold);
+  assert.equal(log.reserve.find(row => row.attempt_id.endsWith('-llm')), undefined, 'no chat hold is created');
+  assert.equal(calls.filter(call => call.url === CHAT_URL).length, 0);
   assert.equal(log.close.length, 1, 'only the separate failed decision request is released');
-  assert.equal(log.pending.some(row => row.reason === 'llm_error'), true);
+  assert.equal(log.pending.some(row => row.reason === 'llm_error'), false);
   assert.equal(result.verdict, 'fallback_rule');
 });
 
 test('chat text that fails zod is unsettled', async () => {
+  // Chat leg fails closed: z-ai/glm-5.3 is unpinned (PM-Q16A-DECIDE-PIN-PRECHECK-20261213). PM unit ROSTER-REFRESH-PIN restores chat-leg success coverage.
   const { fetchImpl, calls } = scripted(url => {
     if (url === DECISIONS_URL) return jsonResponse(400, { error: { message: 'no', code: 400 } });
     if (url === CHAT_URL) {
@@ -421,12 +428,13 @@ test('chat text that fails zod is unsettled', async () => {
   });
   const { ledger, log } = fakeLedger();
   const result = await decide({ ...base(), fetchImpl, ledger });
-  assert.equal(calls.length, 3);
-  assert.equal(result.verdict, 'unsettled');
-  assert.equal(result.provider_path, 'llm');
+  assert.equal(calls.length, 1);
+  assert.equal(calls.filter(call => call.url === CHAT_URL).length, 0);
+  assert.equal(log.reserve.filter(row => row.attempt_id.endsWith('-llm')).length, 0);
+  assert.equal(result.verdict, 'fallback_rule');
+  assert.equal(result.provider_path, 'rule');
   assert.equal(result.answer, null);
-  assert.equal(log.settle[0]?.micro_usd, 1500);
-  assert.equal(log.settle[0]?.model, 'z-ai/glm-5.3');
+  assert.equal(log.settle.length, 0);
 });
 
 test('hard filters run first and a jev choice cannot add a dropped candidate', async () => {
@@ -872,6 +880,7 @@ test('over the d1 limit and under jev the request uses jev-1.14', async () => {
 });
 
 test('over both context limits skips decision models and uses the chat model', async () => {
+  // Chat leg fails closed: z-ai/glm-5.3 is unpinned (PM-Q16A-DECIDE-PIN-PRECHECK-20261213). PM unit ROSTER-REFRESH-PIN restores chat-leg success coverage.
   const { fetchImpl, calls } = scripted(url => {
     if (url === DECISIONS_URL) throw new Error('decision model called');
     if (url === CHAT_URL) {
@@ -883,21 +892,25 @@ test('over both context limits skips decision models and uses the chat model', a
     return jsonResponse(200, { data: { id: 'gen-llm', total_cost: 0.001, provider_name: 'Infermatic', model: 'z-ai/glm-5.3', tokens_prompt: 4, tokens_completion: 2 } });
   });
   const store = new MemoryJudgmentStore();
+  const over = fakeLedger();
   const result = await decide({
     ...base({ recordId: 'jdg_over_both' }),
     fetchImpl,
-    ledger: fakeLedger().ledger,
+    ledger: over.ledger,
     store,
     config: { safetyMarginTokens: 0, primary: { contextTokens: 1 }, largeContext: { contextTokens: 1 } },
   });
   assert.equal(calls.some(call => call.url === DECISIONS_URL), false);
-  assert.equal(calls[0]?.url, CHAT_URL);
-  assert.equal(result.provider_path, 'llm');
+  assert.equal(calls.length, 0);
+  assert.equal(over.log.reserve.length, 0);
+  assert.equal(result.verdict, 'fallback_rule');
+  assert.equal(result.provider_path, 'rule');
   assert.equal(result.routing_reason, 'size_over_both');
   assert.equal(store.rows[0]?.routing_reason, 'size_over_both');
 });
 
 test('a d1.2-ultra error falls through to the chat model and not to jev', async () => {
+  // Chat leg fails closed: z-ai/glm-5.3 is unpinned (PM-Q16A-DECIDE-PIN-PRECHECK-20261213). PM unit ROSTER-REFRESH-PIN restores chat-leg success coverage.
   const { fetchImpl, calls } = scripted(url => {
     if (url === DECISIONS_URL) return jsonResponse(500, { error: { message: 'upstream', code: 500 } });
     if (url === CHAT_URL) {
@@ -908,17 +921,20 @@ test('a d1.2-ultra error falls through to the chat model and not to jev', async 
     }
     return jsonResponse(200, { data: { id: 'gen-llm', total_cost: 0.001, provider_name: 'Infermatic', model: 'z-ai/glm-5.3', tokens_prompt: 4, tokens_completion: 2 } });
   });
-  const result = await decide({ ...base({ recordId: 'jdg_d1_error' }), fetchImpl, ledger: fakeLedger().ledger });
+  const d1 = fakeLedger();
+  const result = await decide({ ...base({ recordId: 'jdg_d1_error' }), fetchImpl, ledger: d1.ledger });
   assert.equal(calls.filter(call => call.url === DECISIONS_URL).length, 1);
   assert.equal(JSON.parse(calls[0]?.body ?? '{}').model, D1_ULTRA_REQUEST_MODEL);
   assert.equal(calls.some(call => call.body.includes(JEV_REQUEST_MODEL) || call.body.includes('jev-latest') || call.body.includes('jev-router')), false);
-  assert.equal(calls[1]?.url, CHAT_URL);
-  assert.equal(result.provider_path, 'llm');
+  assert.equal(calls.length, 1);
+  assert.equal(d1.log.reserve.filter(row => row.attempt_id.endsWith('-llm')).length, 0);
+  assert.equal(result.provider_path, 'rule');
   assert.equal(result.routing_reason, 'within_d1_ultra');
-  assert.equal(result.verdict, 'act');
+  assert.equal(result.verdict, 'fallback_rule');
 });
 
 test('a jev size-route error does not retry on d1', async () => {
+  // Chat leg fails closed: z-ai/glm-5.3 is unpinned (PM-Q16A-DECIDE-PIN-PRECHECK-20261213). PM unit ROSTER-REFRESH-PIN restores chat-leg success coverage.
   const { fetchImpl, calls } = scripted(url => {
     if (url === DECISIONS_URL) return jsonResponse(500, { error: { message: 'upstream', code: 500 } });
     if (url === CHAT_URL) {
@@ -929,16 +945,20 @@ test('a jev size-route error does not retry on d1', async () => {
     }
     return jsonResponse(200, { data: { id: 'gen-llm', total_cost: 0.001, provider_name: 'Infermatic', model: 'z-ai/glm-5.3', tokens_prompt: 4, tokens_completion: 2 } });
   });
+  const jev = fakeLedger();
   const result = await decide({
     ...base({ recordId: 'jdg_jev_error' }),
     fetchImpl,
-    ledger: fakeLedger().ledger,
+    ledger: jev.ledger,
     config: { safetyMarginTokens: 0, primary: { contextTokens: 1 }, largeContext: { contextTokens: 5_000_000 } },
   });
   assert.equal(calls.filter(call => call.url === DECISIONS_URL).length, 1);
   assert.equal(JSON.parse(calls[0]?.body ?? '{}').model, JEV_REQUEST_MODEL);
   assert.equal(calls.some(call => call.body.includes(D1_ULTRA_REQUEST_MODEL)), false);
-  assert.equal(result.provider_path, 'llm');
+  assert.equal(calls.length, 1);
+  assert.equal(jev.log.reserve.filter(row => row.attempt_id.endsWith('-llm')).length, 0);
+  assert.equal(result.provider_path, 'rule');
+  assert.equal(result.verdict, 'fallback_rule');
   assert.equal(result.routing_reason, 'size_over_d1_ultra');
 });
 

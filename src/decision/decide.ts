@@ -15,6 +15,7 @@ import {
   reservationMicroUsd,
   roundUsdToMicro,
 } from './llm-fallback.ts';
+import { providerPinOf } from '../or-harness/client.ts';
 import type { ReserveResult, SettleInput, ReservedChatLedger } from '../or-harness/client.ts';
 import type { StoredReserveInput } from '../or-harness/ledger.ts';
 import {
@@ -400,6 +401,10 @@ interface FinishCtx {
     messages: [{ role: 'user', content: prompt }],
     max_tokens: LLM_MAX_TOKENS,
   });
+  // Refuse before any hold exists: an unpinned model can never reach the provider (see or-harness/client.ts).
+  if (!providerPinOf(LLM_FALLBACK_MODEL)) {
+    return finish(ctx, { verdict: 'fallback_rule', path: 'rule', answer: null, probs: null, model: null, payload: jevPayload, genId: null, baseline: 'hold', shadow: null, remember: false });
+  }
   let estimate: number;
   let reserveMicro: number;
   try {
