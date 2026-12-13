@@ -436,3 +436,32 @@ test('malformed stored journal data is rejected before claiming or replaying an 
   assert.equal(result.disposition, 'HOLD'); assert.equal(result.reason, 'journal_schema_invalid');
   assert.equal(f.counts().starts, 1); assert.equal(f.keys.length, 1);
 });
+
+test('a never-delivered send (phase sending, server has no run) re-sends the exact journaled envelope once', async () => {
+  const f = fixture(), transport = f.io.rest;
+  let dropped = false;
+  f.io.rest = async (method, path, raw, opts) => {
+    if (!dropped && method === 'POST' && path.endsWith('/execution-runs')) { dropped = true; throw new Error('never delivered'); }
+    return transport(method, path, raw, opts);
+  };
+  const first = await runDriver(options, f.io);
+  assert.equal(first.disposition, 'HOLD'); assert.equal(first.reason, 'execution_response_unknown');
+  assert.equal(f.counts().starts, 0);
+  const saved = structuredClone(f.journal.attempts[0]!);
+  const second = await runDriver(options, f.io);
+  assert.equal(second.disposition, 'AWAITING_REVIEW');
+  assert.equal(f.counts().starts, 1);
+  const after = f.journal.attempts[0]!;
+  assert.equal(after.run_id, saved.run_id); assert.equal(after.attempt_id, saved.attempt_id);
+  assert.deepEqual(after.envelope, saved.envelope); assert.equal(after.envelope_sha256, saved.envelope_sha256);
+  assert.equal(f.journal.attempts.length, 1);
+});
+
+test('a lost response where the server has the run is read back, never re-sent', async () => {
+  const f = fixture('lost');
+  const first = await runDriver(options, f.io);
+  assert.equal(first.disposition, 'HOLD');
+  const second = await runDriver(options, f.io);
+  assert.equal(second.disposition, 'HOLD');
+  assert.equal(f.counts().starts, 1, 'the server already had the run: no second POST');
+});
