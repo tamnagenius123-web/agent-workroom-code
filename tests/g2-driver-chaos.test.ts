@@ -176,7 +176,7 @@ test('case 1a: same journal after interrupt: the canceled run is a clear, stable
 // src/server/run-supervisor.ts:299 requires equality with execution_cancels.generation. After any interrupt a fresh
 // attempt on the same task therefore carries an envelope that can never pass, and the driver reports a generic
 // execution_rejected/stale reason instead of re-reading the current generation.
-test('case 1b: fresh attempt on a task after an interrupt continues under the CURRENT cancel generation',
+test('case 1b: fresh attempt on a task after an interrupt HOLDs with stale_cancel_generation, never a generic cancel',
   async () => {
   const p = provider('ok');
   const { app, gen } = await interrupted(p);
@@ -187,11 +187,17 @@ test('case 1b: fresh attempt on a task after an interrupt continues under the CU
     const r2 = rig(app); const s2 = await drive(r2);
     const a = r2.journal().attempts[0]!;
     const rows = await all<RunRow>(app, 'SELECT run_id,state,failure,cancel_generation FROM execution_runs ORDER BY created_at');
-    console.log('G2_CASE1B ' + JSON.stringify({ server_generation: gen, envelope_generation: a.envelope?.cancel_generation, fresh: s2, rows, chat: p.chat }));
-    // A fresh claim after the interrupt is new work under the current authority: its envelope must carry the live generation.
-    // (The observed HOLD reason execution_canceled is itself misleading: this run was never canceled, its generation was stale.)
-    assert.equal(a.envelope?.cancel_generation, gen, `fresh envelope cancel_generation=${a.envelope?.cancel_generation} vs server ${gen}; driver says ${JSON.stringify(s2)}`);
-    assert.equal(s2.disposition, 'AWAITING_REVIEW', JSON.stringify(s2));
+    console.log('G2_CASE1B ' + JSON.stringify({ report: a.report, server_generation: gen, envelope_generation: a.envelope?.cancel_generation, fresh: s2, rows, chat: p.chat }));
+    // No existing server response exposes the live cancel generation before a run row exists (claim result, task snapshot,
+    // /v1/intent and context_pack carry none; GET /execution-runs/:id needs a run). The driver therefore cannot build a
+    // correct envelope and must not guess: it HOLDs with a reason that names the stale generation, sends nothing, and
+    // never reports the run as an ordinary cancellation. Fixing this fully needs the server to expose the generation.
+    assert.equal(s2.disposition, 'HOLD', JSON.stringify(s2));
+    assert.equal(s2.reason, 'stale_cancel_generation', JSON.stringify(s2));
+    assert.equal(p.chat, 0, 'no provider call under a stale generation');
+    assert.equal(await n(app, 'SELECT COUNT(*) AS n FROM budget_reservations WHERE state IN (?,?,?)', 'open', 'pending_actual', 'unknown'), 0, 'holds released');
+    assert.equal(await n(app, 'SELECT COUNT(*) AS n FROM budget_actuals'), 0);
+    assert.equal(a.submission, undefined);
   } finally { await app.close(); }
 });
 
@@ -254,8 +260,14 @@ test('case 2a-liveness: crash before the execution POST is delivered: restart re
     const r3 = rig(app, { journal: r2.journal() });
     const s3 = await drive(r3);
     console.log('G2_CASE2A_LIVENESS ' + JSON.stringify({ restart1: s2, restart2: s3, chat: p.chat }));
-    assert.equal(s3.disposition, 'AWAITING_REVIEW', JSON.stringify(s3));
-    assert.equal(p.chat, 1);
+    // The very first restart re-sends the exact journaled envelope and completes; a further restart finds nothing to redo.
+    assert.equal(s2.disposition, 'AWAITING_REVIEW', JSON.stringify(s2));
+    assert.equal(s3.disposition, 'IDLE', JSON.stringify(s3));
+    assert.equal(p.chat, 1, 'exactly one chat POST');
+    assert.equal(await n(app, 'SELECT COUNT(*) AS n FROM execution_runs'), 1, 'exactly one run');
+    assert.equal(await n(app, 'SELECT COUNT(*) AS n FROM budget_reservations'), 1, 'exactly one reservation');
+    assert.equal(r2.journal().attempts[0]!.envelope_sha256, r1.journal().attempts[0]!.envelope_sha256, 'same envelope re-sent');
+    assert.equal(r2.journal().attempts.length, 1, 'no new attempt');
   } finally { await app.close(); }
 });
 

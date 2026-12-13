@@ -461,9 +461,19 @@ export async function runDriver(options: DriverOptions, io: DriverIO): Promise<D
       } else if (active.phase === 'submitting' && active.report) report = active.report;
       else {
         const observed = await status();
-        if (!observed) throw new DriverHold('execution_response_unknown');
-        await bindGeneration(observed);
-        report = observed;
+        if (!observed) {
+          // Server has no run under the journaled run_id. Only an exact, never-answered send (journaled 'sending', or held
+          // as execution_response_unknown, with no report/generation) may be repeated: same envelope, same run_id and
+          // attempt_id (the server upserts by run_id), no new key. Any other state stays an unknown effect.
+          const neverAnswered = !active.report && active.execution_generation === undefined
+            && (active.phase === 'sending' || (active.phase === 'held' && active.hold_reason === 'execution_response_unknown'));
+          if (!neverAnswered) throw new DriverHold('execution_response_unknown');
+          await renew();
+          report = await invoke(false);
+        } else {
+          await bindGeneration(observed);
+          report = observed;
+        }
       }
       if (report.state === 'held' && report.failure === 'prior_task_run_unresolved'
         && typeof report.blocking_run_id === 'string' && report.fetches === 0 && report.reservation_id === null) {
@@ -503,6 +513,12 @@ export async function runDriver(options: DriverOptions, io: DriverIO): Promise<D
         report = await invoke(true);
       }
       active.report = report;
+      if (report.state === 'canceled' && report.generation_id === null) {
+        // Never reached the provider (no generation; any hold was released). The envelope's cancel_generation is built without any server
+        // read of the live value, so when the server's current generation differs, name that precisely.
+        const current = object(object((await status()) ?? {}).authority ?? {}).cancel_generation;
+        if (Number.isSafeInteger(current) && current !== active.envelope.cancel_generation) throw new DriverHold('stale_cancel_generation');
+      }
       if (report.state !== 'settled' || report.disposition !== 'PASS' || typeof report.artifact_id !== 'string') throw new DriverHold(`execution_${String(report.state ?? 'unknown')}`);
       if (!active.submission) {
         await renew();
