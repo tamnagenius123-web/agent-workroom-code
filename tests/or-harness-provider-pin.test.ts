@@ -170,3 +170,52 @@ test('dispatch dry-run is unaffected by a missing pin', async () => {
   const report = await dispatch({ model: unpinned.id, project: 'test', prompt: 'hi', maxTokens: 16, dryRun: true });
   assert.equal(report.state, 'dry_run');
 });
+
+const EXEC = 'http://127.0.0.1/api/v1/rooms/room_main/execution-runs';
+
+async function routeRun(model: string | undefined, id: string) {
+  const calls: string[] = [];
+  const outboundService = async (request: Request) => { calls.push(`${request.method} ${request.url}`); return new Response('outbound blocked', { status: 599 }); };
+  const app = await harness({ through: 84, seed: true, bindings: { OPENROUTER_API_KEY: KEY }, outboundService });
+  try {
+    await setup(app.db, id);
+    const count = async () => (await app.db.prepare('SELECT COUNT(*) AS n FROM budget_reservations').first<{ n: number }>())?.n;
+    const counted = async () => (await app.db.prepare(`SELECT COALESCE(SUM(micro_usd),0) AS s FROM budget_reservations WHERE state IN ('open','pending_actual','unknown')`).first<{ s: number }>())?.s;
+    const before = { rows: await count(), counted: await counted() };
+    const response = await app.mf.dispatchFetch(EXEC, {
+      method: 'POST', headers: { Authorization: 'Bearer local-alpha-fixture', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ schema_version: '1', task_id: id, run_id: `run-${id}`, attempt_id: `run-${id}-a1`, lease_epoch: 3, intent_revision: 4, prompt: 'Reply with hello', ...(model ? { model } : {}) }),
+    });
+    const body = await response.json() as { data?: { disposition: string; failure: string | null; fetches: number; state: string }; error?: unknown };
+    return { status: response.status, body, calls, before, after: { rows: await count(), counted: await counted() } };
+  } finally { await app.close(); }
+}
+
+test('POST /execution-runs with an unpinned roster model is rejected FAIL with no hold and no outbound call', async () => {
+  const unpinned = loadRoster().models.find(row => row.provider_pin === undefined);
+  assert.ok(unpinned);
+  const r = await routeRun(unpinned.id, 'unpinned');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.data?.disposition, 'FAIL', JSON.stringify(r.body));
+  assert.equal(r.body.data?.state, 'rejected');
+  assert.equal(r.body.data?.failure, 'provider_pin_missing');
+  assert.equal(r.body.data?.fetches, 0);
+  assert.deepEqual(r.calls, []);
+  assert.deepEqual(r.after, r.before);
+});
+
+for (const [label, value] of [['null', null], ['empty', ''], ['number', 7], ['object', { name: 'GMICloud' }], ['array', ['GMICloud']]] as const) {
+  test(`a present but malformed provider field (${label}) fails closed`, async () => {
+    const fetchImpl = async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if ((init?.method ?? 'GET') === 'POST' && url === CHAT) {
+        return Response.json({ id: 'gen-bad', provider: value, choices: [{ message: { content: 'x' } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } });
+      }
+      throw new Error('unexpected');
+    };
+    await assert.rejects(
+      chatOnce({ model: LIVE_MODEL, prompt: 'hi', maxTokens: 16, timeoutMs: 1000, fetchImpl, apiKey: KEY }),
+      (error: unknown) => error instanceof OpenRouterError && error.reason === 'provider_mismatch' && error.generation_id === 'gen-bad',
+    );
+  });
+}
