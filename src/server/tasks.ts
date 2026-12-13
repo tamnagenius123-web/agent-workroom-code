@@ -287,6 +287,9 @@ export class Tasks {
     await this.access(input.room,true);
     const spec:Spec=taskSpecSchema.parse({goal:input.goal,owner:input.owner,dependencies:input.dependencies,input_versions:input.input_versions,
       done_conditions:input.done_conditions,...(input.unit!==undefined?{unit:input.unit}:{})}),refs=this.refs(spec);
+    // PR #38 item 1: only a user-role creator may pick a builder lease above the 40-minute default.
+    if(spec.unit&&spec.unit.lease_ms>BUILDER_UNIT_LEASE_MS&&!await this.check(this.role('user')))
+      throw new Fault('UNIT_LEASE_REQUIRES_USER','Builder unit lease above 40 minutes requires the user role.',403);
     const id=crypto.randomUUID();
     const data:Bundle={task:{id,room_id:ROOM,creator_id:this.principal,owner_id:spec.owner,goal:spec.goal,dependencies:spec.dependencies,input_versions:spec.input_versions,done_conditions:spec.done_conditions,
       ...(spec.unit?{unit:spec.unit}:{}),state:'open',version:1,current_submission_id:null,cancel_reason:null,created_at_ms:0,updated_at_ms:0,stop_confirmation:'unavailable_no_runner'},lease:{task_id:id,holder_id:null,lease_epoch:0,expires_at_ms:0},submission:null,server_time_ms:0,lease_active:false};
