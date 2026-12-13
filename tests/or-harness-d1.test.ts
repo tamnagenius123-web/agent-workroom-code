@@ -1,17 +1,16 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { Miniflare } from 'miniflare';
 import { dispatch, sendReservedChat, type ReserveInput, type SettleInput } from '../src/or-harness/client.ts';
 import type { Database } from '../src/server/db.ts';
 import { openD1Ledger } from '../src/server/dispatch-wire.ts';
+import { applyBudgetLedgerSchema } from './support/budget-ledger-schema.ts';
 
 const MODEL = 'z-ai/glm-5.3-flash';
 async function fixture() {
   const mf = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response(null) } }', compatibilityDate: '2026-07-28', d1Databases: ['DB'], cf: false });
   const db = await mf.getD1Database('DB') as unknown as Database;
-  const sql = await readFile('migrations/0028_budget_ledger.sql', 'utf8');
-  await db.batch(sql.split(';').filter(s => s.trim()).map(s => db.prepare(s)));
+  await applyBudgetLedgerSchema(db);
   return { db, close: () => mf.dispose() };
 }
 function reserve(attempt = 'attempt-1', extra: Partial<ReserveInput> = {}): ReserveInput {

@@ -57,7 +57,7 @@ test('the cost lookup waits between 30 and 60 seconds across retries', () => {
 });
 
 test('one mock attempt keeps the same ids, and the counterexamples stay visible', async () => {
-  const app = await harness({ through: 84, seed: true });
+  const app = await harness({ through: 86, seed: true });
   try {
     const db = app.db;
     await base(db);
@@ -151,7 +151,7 @@ test('one mock attempt keeps the same ids, and the counterexamples stay visible'
 });
 
 test('a late generation cost is retried, and a second superviseRun does not post again', async () => {
-  const app = await harness({ through: 84, seed: true });
+  const app = await harness({ through: 86, seed: true });
   try {
     const db = app.db;
     await base(db);
@@ -203,7 +203,7 @@ test('POST /execution-runs is authenticated, settles one mock job, and is not a 
     }
     return new Response('outbound blocked', { status: 599 });
   };
-  const app = await harness({ through: 84, seed: true, bindings: { OPENROUTER_API_KEY: KEY }, outboundService });
+  const app = await harness({ through: 86, seed: true, bindings: { OPENROUTER_API_KEY: KEY }, outboundService });
   try {
     await base(app.db);
     await seed(app.db, 'task_route', 3);

@@ -244,6 +244,7 @@ export interface D1Ledger extends Ledger, ReservedChatLedger {
   reserve(input: StoredReserveInput): ReturnType<Ledger['reserve']>;
   listPendingWithGeneration(): Promise<import('../or-harness/client.ts').PendingGenerationHold[]>;
   closeNoCharge(reservationId: string, evidence: string): Promise<'closed_no_charge'>;
+  latch(): Promise<{ latched: boolean; breach_id: string | null }>;
 }
 
 /**
@@ -334,6 +335,7 @@ export function openD1Ledger(db: Database, principal: string, cap: number): D1Le
       // requested model remains immutable in pricing_snapshot_json for replay.
       const binding = `r.principal_id=? AND (r.generation_id IS NULL OR r.generation_id=?)
         AND (r.provider_account='' OR r.provider_account=?) AND (r.generation_id IS NULL OR r.model='' OR r.model=?)`;
+      const actualId = `act_${crypto.randomUUID()}`;
       await db.batch([
         db.prepare(`INSERT INTO budget_actuals (id,reservation_id,project,provider,provider_account,generation_id,
             model,micro_usd,cost_field,tokens_json,flag,created_at)
@@ -341,7 +343,7 @@ export function openD1Ledger(db: Database, principal: string, cap: number): D1Le
           FROM budget_reservations r WHERE r.reservation_id=? AND r.${COUNTED_HOLD} AND ${binding}
             AND NOT EXISTS (SELECT 1 FROM budget_actuals a WHERE a.reservation_id=r.reservation_id)
             AND NOT EXISTS (SELECT 1 FROM budget_actuals a WHERE a.provider='openrouter' AND a.provider_account=? AND a.generation_id=?)`)
-          .bind(`act_${crypto.randomUUID()}`,account,actual.generation_id,actual.model,actual.micro_usd,actual.cost_field,tokens,
+          .bind(actualId,account,actual.generation_id,actual.model,actual.micro_usd,actual.cost_field,tokens,
             actual.micro_usd,new Date().toISOString(),reservationId,principal,actual.generation_id,account,actual.model,
             account,actual.generation_id),
         db.prepare(`UPDATE budget_reservations SET state='settled',flag=CASE WHEN ?>micro_usd THEN 'over_budget' ELSE flag END,
@@ -354,15 +356,15 @@ export function openD1Ledger(db: Database, principal: string, cap: number): D1Le
               AND a.micro_usd=? AND a.cost_field=? AND a.tokens_json=?)`)
           .bind(actual.micro_usd,actual.generation_id,account,actual.model,reservationId,principal,
             actual.generation_id,account,actual.model,account,actual.generation_id,actual.model,actual.micro_usd,actual.cost_field,tokens),
-        // Latch: the settle that pushes wallet-wide actuals past the cap records one breach. In-flight holds still settle.
+        // Latch: only the actual this call inserted (a.id=actualId) can breach, so replaying an old settle never does. The settle that pushes wallet-wide actuals past the cap records one breach. In-flight holds still settle.
         db.prepare(`INSERT INTO budget_cap_breaches (breach_id,seq,actual_id,cap_micro_usd,spent_micro_usd,created_at)
           SELECT ?,COALESCE((SELECT MAX(seq) FROM budget_cap_breaches),0)+1,a.id,?,t.spent,?
           FROM budget_actuals a, (SELECT SUM(micro_usd) AS spent FROM budget_actuals) t
-          WHERE a.provider='openrouter' AND a.provider_account=? AND a.generation_id=? AND a.reservation_id=?
+          WHERE a.id=?
             AND t.spent>?
             AND NOT EXISTS (SELECT 1 ${UNRESET_BREACH})
             AND NOT EXISTS (SELECT 1 FROM budget_cap_breaches x WHERE x.actual_id=a.id)`)
-          .bind(`brc_${crypto.randomUUID()}`,cap,new Date().toISOString(),account,actual.generation_id,reservationId,cap),
+          .bind(`brc_${crypto.randomUUID()}`,cap,new Date().toISOString(),actualId,cap),
       ]);
       const row = await load(reservationId);
       owned(row, principal);
@@ -399,8 +401,13 @@ export function openD1Ledger(db: Database, principal: string, cap: number): D1Le
 
     async summary(project: string) {
       nonempty(project, 'project');
+      return positionSummary(cap, await readPosition(db));
+    },
+
+    // Kept off summary(): existing consumers deep-equal the summary shape.
+    async latch() {
       const latest = await one<{ breach_id: string }>(db, `SELECT b.breach_id ${UNRESET_BREACH} ORDER BY b.seq DESC LIMIT 1`, []);
-      return { ...positionSummary(cap, await readPosition(db)), latched: latest !== null, breach_id: latest?.breach_id ?? null };
+      return { latched: latest !== null, breach_id: latest?.breach_id ?? null };
     },
   };
 }

@@ -5,6 +5,7 @@ import { Miniflare } from 'miniflare';
 import type { ReserveInput, SettleInput } from '../src/or-harness/client.ts';
 import type { Database } from '../src/server/db.ts';
 import { openD1Ledger } from '../src/server/dispatch-wire.ts';
+import { applyBudgetLedgerSchema } from './support/budget-ledger-schema.ts';
 
 const MODEL = 'z-ai/glm-5.3-flash';
 const P = 'agent:alpha';
@@ -15,13 +16,7 @@ async function fixture() {
   const mf = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response(null) } }', compatibilityDate: '2026-07-28', d1Databases: ['DB'], cf: false });
   const raw = await mf.getD1Database('DB');
   const db = raw as unknown as Database;
-  const ledger = await readFile('migrations/0028_budget_ledger.sql', 'utf8');
-  await db.batch(ledger.split(';').filter(s => s.trim()).map(s => db.prepare(s)));
-  // owner_directives is a stub carrying only the PK that 0086 references (the real 0045 needs rooms/principals).
-  await raw.exec('CREATE TABLE owner_directives (id TEXT PRIMARY KEY)');
-  // 0086 keeps one statement per line so exec() can run it.
-  const latch = await readFile('migrations/0086_budget_cap_latch.sql', 'utf8');
-  await raw.exec(latch.split('\n').filter(l => l.trim() && !l.startsWith('--')).join('\n'));
+  await applyBudgetLedgerSchema(db);
   return { db, raw, close: () => mf.dispose() };
 }
 function reserveInput(est: number, attempt = `attempt-${++n}`): ReserveInput {
@@ -69,9 +64,10 @@ test('B2 raising the cap alone does not reopen a breached wallet', async t => {
   const r = await raised.reserve(reserveInput(1, 'attempt-after'));
   assert.equal(r.ok, false);
   assert.equal(await count(f.db, "budget_reservations WHERE attempt_id='attempt-after'"), 0);
-  const s = await raised.summary('alpha') as { remaining: number; latched?: boolean };
-  assert.equal(s.remaining, 3_900_000);
-  assert.equal(s.latched, true);
+  assert.equal(((await raised.summary('alpha')) as { remaining: number }).remaining, 3_900_000);
+  const l = await raised.latch();
+  assert.equal(l.latched, true);
+  assert.match(l.breach_id ?? '', /^brc_/);
 });
 
 test('B3 no reset route or tool in the product; triggers keep both tables append-only; reset must cite a real directive', async t => {
@@ -121,4 +117,21 @@ test('B7 replaying the breaching settle after the reset adds no breach', async t
   await reset(f.db);
   await openD1Ledger(f.db, P, 5_000_000).settle(f.id, f.act);
   assert.equal(await count(f.db, 'budget_cap_breaches'), 1);
+});
+
+test('B8 back-fill: wallet already over cap with no breach row latches on the first new settle, not on a replay', async t => {
+  const f = await fixture(); t.after(f.close);
+  // Pre-deploy state: the wallet was settled past 1,000,000 under a larger cap, so no breach row exists.
+  const old = await hold(f.db, 5_000_000, 1_100_000);
+  const oldActual = actual(1_100_000, 'gen-old');
+  await openD1Ledger(f.db, P, 5_000_000).settle(old, oldActual);
+  assert.equal(await count(f.db, 'budget_cap_breaches'), 0);
+  // Replaying the old settle under the 1,000,000 cap is not a new actual and must not breach.
+  await openD1Ledger(f.db, P, CAP).settle(old, oldActual);
+  assert.equal(await count(f.db, 'budget_cap_breaches'), 0);
+  // The first genuinely new settle after deploy records the breach, and reserve is refused.
+  const fresh = await hold(f.db, 5_000_000, 100);
+  await openD1Ledger(f.db, P, CAP).settle(fresh, actual(50, 'gen-new'));
+  assert.equal(await count(f.db, 'budget_cap_breaches'), 1);
+  assert.equal((await openD1Ledger(f.db, P, 50_000_000).reserve(reserveInput(1))).ok, false);
 });
