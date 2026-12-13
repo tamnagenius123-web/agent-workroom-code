@@ -114,8 +114,32 @@ test('lease authority is also enforced inside the transaction (role revoked afte
     await db.batch([db.prepare("UPDATE principal_roles SET kind='agent' WHERE principal_id=?").bind(USER)]);
     return db.batch(statements);
   } };
-  await assert.rejects(new Workroom(racing, USER).tasks.create(createInput(key(), MAX_UNIT_LEASE_MS)), /denied|requires the user role/);
+  await assert.rejects(new Workroom(racing, USER).tasks.create(createInput(key(), MAX_UNIT_LEASE_MS)),
+    (e: unknown) => e instanceof Fault && e.code === 'FORBIDDEN' && e.status === 403);
   assert.equal(await taskCount(), 0);
+});
+
+const revokeUser = () => db.batch([db.prepare("UPDATE principal_roles SET kind='agent' WHERE principal_id=?").bind(USER)]);
+
+test('exact replay after the creator lost the user role returns the stored result (PM-Q15)', async () => {
+  const k = key();
+  const first = await service(USER).create(createInput(k, MAX_UNIT_LEASE_MS));
+  await revokeUser();
+  const again = await service(USER).create(createInput(k, MAX_UNIT_LEASE_MS));
+  assert.equal(again.meta.replayed, true);
+  assert.deepEqual(again.data, first.data);
+  assert.equal(await taskCount(), 1);
+});
+
+test('after role loss a new key or a changed body under the old key is still checked against current authority', async () => {
+  const k = key();
+  await service(USER).create(createInput(k, MAX_UNIT_LEASE_MS));
+  await revokeUser();
+  await assert.rejects(service(USER).create(createInput(key(), MAX_UNIT_LEASE_MS)),
+    (e: unknown) => e instanceof Fault && e.code === 'UNIT_LEASE_REQUIRES_USER' && e.status === 403 && e.outcome === 'not_applied');
+  await assert.rejects(service(USER).create(createInput(k, 3_600_000)),
+    (e: unknown) => e instanceof Fault && (e.code === 'UNIT_LEASE_REQUIRES_USER' || e.code === 'IDEMPOTENCY_CONFLICT'));
+  assert.equal(await taskCount(), 1);
 });
 
 test('REST, batch and MCP entry points reject an agent lease above 40 minutes and accept a user one', async () => {
