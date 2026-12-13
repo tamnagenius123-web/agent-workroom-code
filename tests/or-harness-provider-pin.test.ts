@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { harness } from '../scripts/local-harness.ts';
-import { OpenRouterError, chatOnce, loadRoster, sendReservedChat } from '../src/or-harness/client.ts';
+import { OpenRouterError, chatOnce, dispatch, loadRoster, sendReservedChat, type Ledger } from '../src/or-harness/client.ts';
 import { LIVE_MAX_TOKENS, LIVE_MODEL, superviseRun } from '../src/server/run-supervisor.ts';
 import type { Database } from '../src/server/db.ts';
 
@@ -142,4 +142,31 @@ test('through superviseRun a different provider is UNKNOWN, keeps the hold, and 
   assert.equal(hold?.state, 'pending_actual');
   assert.equal(hold?.generation_id, 'gen-pin-1');
   assert.equal(actuals, 0);
+});
+
+test('dispatch with an unpinned model refuses before reserving: no hold, no POST, wallet untouched', async () => {
+  const unpinned = loadRoster().models.find(row => row.provider_pin === undefined);
+  assert.ok(unpinned);
+  const calls: string[] = [];
+  const ledger: Ledger = {
+    reserve: () => { calls.push('reserve'); return { ok: true, reservation_id: 'r1', created: true, state: 'open' }; },
+    markPending: () => { calls.push('markPending'); },
+    settle: () => { calls.push('settle'); },
+    summary: () => ({ remaining_micro_usd: 1_000_000 }),
+  };
+  const seen = fresh();
+  await assert.rejects(
+    dispatch({ model: unpinned.id, project: 'test', prompt: 'hi', maxTokens: 16, ledger, fetchImpl: mock(PIN_NAME, seen), apiKey: KEY }),
+    (error: unknown) => error instanceof OpenRouterError && error.reason === 'provider_pin_missing',
+  );
+  assert.deepEqual(calls, []);
+  assert.equal(seen.posts, 0);
+  assert.equal(seen.gets, 0);
+});
+
+test('dispatch dry-run is unaffected by a missing pin', async () => {
+  const unpinned = loadRoster().models.find(row => row.provider_pin === undefined);
+  assert.ok(unpinned);
+  const report = await dispatch({ model: unpinned.id, project: 'test', prompt: 'hi', maxTokens: 16, dryRun: true });
+  assert.equal(report.state, 'dry_run');
 });
