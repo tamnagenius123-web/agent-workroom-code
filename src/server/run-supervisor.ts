@@ -906,6 +906,11 @@ async function superviseOwnedRun(db: Database, input: ActiveRunInput): Promise<R
   if (actual && !alreadySettled) {
     const hold = await reservationById(db, reservationId);
     overHold = hold !== null && actual.micro_usd > hold.micro_usd;
+  } else if (alreadySettled && reservationId) {
+    // Crash window: the honest over_budget settle already happened, so the reservation's own flag is the source of truth.
+    const flagged = await db.prepare(`SELECT 1 AS n FROM budget_reservations WHERE reservation_id=? AND flag='over_budget'`)
+      .bind(reservationId).first<{ n: number }>();
+    overHold = flagged !== null;
   }
 
   if (authFailureAfterModel === 'cancel_mid_run') {
