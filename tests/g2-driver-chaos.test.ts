@@ -177,7 +177,7 @@ test('case 1a: same journal after interrupt: the canceled run is a clear, stable
 // attempt on the same task therefore carries an envelope that can never pass, and the driver reports a generic
 // execution_rejected/stale reason instead of re-reading the current generation.
 test('case 1b: fresh attempt on a task after an interrupt continues under the CURRENT cancel generation',
-  { todo: 'RED: new envelopes hardcode cancel_generation: 0 so a fresh attempt after an interrupt can never pass (scripts/orch/driver.ts:432 vs src/server/run-supervisor.ts:299)' }, async () => {
+  async () => {
   const p = provider('ok');
   const { app, gen } = await interrupted(p);
   try {
@@ -242,7 +242,7 @@ test('case 2a: crash after the envelope checkpoint but before the execution POST
 // (scripts/orch/driver.ts:295); when the POST never reached the server, status() is NOT_FOUND -> null and the driver throws
 // execution_response_unknown (driver.ts:464) on every restart. The unsent envelope is never re-sent although run_id makes it idempotent.
 test('case 2a-liveness: crash before the execution POST is delivered: restart reaches the run instead of holding forever',
-  { todo: 'RED: never-delivered envelope + phase sending is unrecoverable, HOLD execution_response_unknown forever (scripts/orch/driver.ts:463-464)' }, async () => {
+  async () => {
   const p = provider('ok');
   const app = await open(p);
   try {
