@@ -5,7 +5,8 @@ import { readFileSync } from 'node:fs';
 import { digest, runDriver, type DriverIO, type DriverJournal, type Envelope } from '../scripts/orch/driver.ts';
 import { createApprovedHarnessHook, harnessAdmissionSchema, validateHarnessBytes, HarnessHold, type HarnessAdmission, type HarnessProposal } from '../scripts/orch/harness-contract.ts';
 import { nativeTaskDigest, type NativeTask } from '../scripts/orch/native-contract.ts';
-import { controlSelect, decideHarnessControl, type ControllerDecision } from '../scripts/orch/harness-controller.ts';
+import { controlSelect, decideHarnessControl, LOCAL_FAILURE_CLASSES, type ControllerDecision } from '../scripts/orch/harness-controller.ts';
+import { FAILURE_CLASSES } from '../scripts/orch/failure-class.ts';
 import { componentTokenCount, createHarnessRegistry, type EvaluationArm, type HarnessRegistry } from '../scripts/orch/harness-registry.ts';
 
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -757,4 +758,8 @@ test('controller and registry modules stay offline', () => {
     assert.equal(source.includes('randomUUID'), false, file);
     assert.equal(source.includes('fetch('), false, file);
   }
+});
+
+test('controller failure taxonomy is the failure-class taxonomy, not a copy', () => {
+  assert.strictEqual(LOCAL_FAILURE_CLASSES, FAILURE_CLASSES);
 });
