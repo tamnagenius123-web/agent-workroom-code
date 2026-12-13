@@ -22,7 +22,11 @@
         "completion": 0.5
       },
       "max_completion_tokens": 943717,
-      "role_hints": "cheap fast worker; bulk drafting, extraction"
+      "role_hints": "cheap fast worker; bulk drafting, extraction",
+      "provider_pin": {
+        "order_slug": "z-ai/fp8",
+        "response_name": "Z.AI"
+      }
     },
     {
       "requested": "GLM 5.3",
