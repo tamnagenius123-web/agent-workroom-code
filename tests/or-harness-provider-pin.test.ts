@@ -9,9 +9,9 @@ const CHAT = 'https://openrouter.ai/api/v1/chat/completions';
 const GENERATION = 'https://openrouter.ai/api/v1/generation';
 const KEY = 'test-openrouter-key';
 const PRINCIPAL = 'synthetic:alpha';
-// Owner-directed pins (docs PR #70 registry): endpoint slug sent, provider name expected back.
-const PIN_SLUG = 'gmicloud/fp8';
-const PIN_NAME = 'GMICloud';
+// Pin refreshed from the live OpenRouter endpoints list 2026-12-13 (PM-Q16-PIN-FLASH-ONLY-20261213).
+const PIN_SLUG = 'z-ai/fp8';
+const PIN_NAME = 'Z.AI';
 
 interface Seen { chatBodies: unknown[]; posts: number; gets: number }
 
@@ -58,7 +58,7 @@ test('the pin comes from the roster, so every pinned roster entry is well formed
 test('a response from a different provider is refused with its generation id kept', async () => {
   const seen = fresh();
   await assert.rejects(
-    chatOnce({ model: LIVE_MODEL, prompt: 'hi', maxTokens: 16, timeoutMs: 1000, fetchImpl: mock('SomeoneElse', seen), apiKey: KEY }),
+    chatOnce({ model: LIVE_MODEL, prompt: 'hi', maxTokens: 16, timeoutMs: 1000, fetchImpl: mock('GMICloud', seen), apiKey: KEY }),
     (error: unknown) => error instanceof OpenRouterError && error.reason === 'provider_mismatch'
       && error.generation_id === 'gen-pin-1' && error.text === '' && error.retryable === false,
   );
@@ -132,7 +132,7 @@ test('through superviseRun a matching provider still PASSes and posts the pinned
 });
 
 test('through superviseRun a different provider is UNKNOWN, keeps the hold, and never double-charges', async () => {
-  const { result, hold, actuals, seen } = await run('SomeoneElse', 'mismatch');
+  const { result, hold, actuals, seen } = await run('GMICloud', 'mismatch');
   assert.equal(result.disposition, 'UNKNOWN');
   assert.equal(result.state, 'unknown');
   assert.equal(result.failure, 'lost_response');
@@ -204,7 +204,7 @@ test('POST /execution-runs with an unpinned roster model is rejected FAIL with n
   assert.deepEqual(r.after, r.before);
 });
 
-for (const [label, value] of [['null', null], ['empty', ''], ['number', 7], ['object', { name: 'GMICloud' }], ['array', ['GMICloud']]] as const) {
+for (const [label, value] of [['null', null], ['empty', ''], ['number', 7], ['object', { name: 'Z.AI' }], ['array', ['Z.AI']]] as const) {
   test(`a present but malformed provider field (${label}) fails closed`, async () => {
     const fetchImpl = async (input: string | URL | Request, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -219,3 +219,24 @@ for (const [label, value] of [['null', null], ['empty', ''], ['number', 7], ['ob
     );
   });
 }
+
+test('z-ai/glm-5.3 is deliberately unpinned: dispatch and the route refuse it before reserve or fetch', async () => {
+  assert.equal(loadRoster().models.find(row => row.id === 'z-ai/glm-5.3')?.provider_pin, undefined);
+  const calls: string[] = [];
+  const ledger: Ledger = {
+    reserve: () => { calls.push('reserve'); return { ok: true, reservation_id: 'r1', created: true, state: 'open' }; },
+    markPending: () => { calls.push('markPending'); }, settle: () => { calls.push('settle'); }, summary: () => ({ remaining_micro_usd: 1 }),
+  };
+  const seen = fresh();
+  await assert.rejects(
+    dispatch({ model: 'z-ai/glm-5.3', project: 'test', prompt: 'hi', maxTokens: 16, ledger, fetchImpl: mock(PIN_NAME, seen), apiKey: KEY }),
+    (error: unknown) => error instanceof OpenRouterError && error.reason === 'provider_pin_missing',
+  );
+  assert.deepEqual(calls, []);
+  assert.equal(seen.posts + seen.gets, 0);
+  const r = await routeRun('z-ai/glm-5.3', 'glm53');
+  assert.equal(r.body.data?.disposition, 'FAIL');
+  assert.equal(r.body.data?.failure, 'provider_pin_missing');
+  assert.deepEqual(r.calls, []);
+  assert.deepEqual(r.after, r.before);
+});
