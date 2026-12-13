@@ -842,6 +842,8 @@ export async function dispatch(input: {
 
   if (!usableKey(input.apiKey)) throw new OpenRouterError('missing_api_key', { retryable: false });
   if (!input.ledger) throw new OpenRouterError('ledger_required', { retryable: false });
+  // Refuse before the hold exists: a pre-POST failure must never leave a counted reservation.
+  if (!providerPinOf(input.model)) throw new OpenRouterError('provider_pin_missing', { retryable: false });
   const reserved = await input.ledger.reserve({
     project: input.project, run_id, attempt_id, model: input.model, est_micro_usd: reserve_micro_usd, pricing_snapshot,
   });
