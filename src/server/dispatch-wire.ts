@@ -18,6 +18,10 @@ import type { McpServer } from '@modelcontextprotocol/server';
 
 const roster = rosterJson as unknown as Roster;
 const KEY_RE = /^[A-Za-z0-9_.-]{8,128}$/;
+// A breach is latched until an owner reset row (audit-only, citing a real owner_directives row) exists for it.
+// Raising the cap never clears it (OWNER-CAP-BREACH-RESET-20261213).
+const UNRESET_BREACH = `FROM budget_cap_breaches b WHERE NOT EXISTS (SELECT 1 FROM budget_cap_resets r
+  JOIN owner_directives d ON d.id=r.directive_id WHERE r.breach_id=b.breach_id)`;
 const COUNTED_HOLD = `state IN (${COUNTED_HOLD_STATES.map(state => `'${state}'`).join(', ')})`;
 const WORKER_CAP_PROJECT = 'test';
 
@@ -264,6 +268,7 @@ export function openD1Ledger(db: Database, principal: string, cap: number): D1Le
             generation_id,provider_account,pending_reason,evidence,flag,created_at)
           SELECT ?,?,?,?,?,?,'open',?,?,NULL,'',NULL,NULL,NULL,?
           WHERE NOT EXISTS (SELECT 1 FROM budget_reservations WHERE attempt_id=?)
+            AND NOT EXISTS (SELECT 1 ${UNRESET_BREACH})
             AND (? - COALESCE((SELECT SUM(micro_usd) FROM budget_actuals),0)
               - COALESCE((SELECT SUM(micro_usd) FROM budget_reservations WHERE ${COUNTED_HOLD}),0))>=?`)
           .bind(reservationId,input.attempt_id,input.run_id,input.project,principal,input.model,input.est_micro_usd,
@@ -349,6 +354,15 @@ export function openD1Ledger(db: Database, principal: string, cap: number): D1Le
               AND a.micro_usd=? AND a.cost_field=? AND a.tokens_json=?)`)
           .bind(actual.micro_usd,actual.generation_id,account,actual.model,reservationId,principal,
             actual.generation_id,account,actual.model,account,actual.generation_id,actual.model,actual.micro_usd,actual.cost_field,tokens),
+        // Latch: the settle that pushes wallet-wide actuals past the cap records one breach. In-flight holds still settle.
+        db.prepare(`INSERT INTO budget_cap_breaches (breach_id,seq,actual_id,cap_micro_usd,spent_micro_usd,created_at)
+          SELECT ?,COALESCE((SELECT MAX(seq) FROM budget_cap_breaches),0)+1,a.id,?,t.spent,?
+          FROM budget_actuals a, (SELECT SUM(micro_usd) AS spent FROM budget_actuals) t
+          WHERE a.provider='openrouter' AND a.provider_account=? AND a.generation_id=? AND a.reservation_id=?
+            AND t.spent>?
+            AND NOT EXISTS (SELECT 1 ${UNRESET_BREACH})
+            AND NOT EXISTS (SELECT 1 FROM budget_cap_breaches x WHERE x.actual_id=a.id)`)
+          .bind(`brc_${crypto.randomUUID()}`,cap,new Date().toISOString(),account,actual.generation_id,reservationId,cap),
       ]);
       const row = await load(reservationId);
       owned(row, principal);
@@ -385,7 +399,8 @@ export function openD1Ledger(db: Database, principal: string, cap: number): D1Le
 
     async summary(project: string) {
       nonempty(project, 'project');
-      return positionSummary(cap, await readPosition(db));
+      const latest = await one<{ breach_id: string }>(db, `SELECT b.breach_id ${UNRESET_BREACH} ORDER BY b.seq DESC LIMIT 1`, []);
+      return { ...positionSummary(cap, await readPosition(db)), latched: latest !== null, breach_id: latest?.breach_id ?? null };
     },
   };
 }
