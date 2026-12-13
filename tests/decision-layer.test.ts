@@ -5,7 +5,8 @@ import { readFile } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import test, { after, before } from 'node:test';
 import { Miniflare } from 'miniflare';
-import { D1_ULTRA_REQUEST_MODEL, DECISION_LIVE_ENABLED, JEV_CONTEXT_TOKENS, JEV_REQUEST_MODEL, resolveDecisionConfig } from '../src/decision/config.ts';
+import { D1_ULTRA_REQUEST_MODEL, DECISION_LIVE_ENABLED, JEV_CONTEXT_TOKENS, JEV_REQUEST_MODEL, LLM_FALLBACK_MODEL, resolveDecisionConfig } from '../src/decision/config.ts';
+import { providerPinOf } from '../src/or-harness/client.ts';
 import { DecisionInputError } from '../src/decision/errors.ts';
 import {
   applyOutcome,
@@ -376,6 +377,22 @@ test('a 500 is not stored as a noul no', async () => {
   assert.equal(result.answer, null);
   assert.equal(log.pending.some(row => row.reason.startsWith('decision:')), true);
   assert.equal(JSON.stringify(result).includes('"noul":0'), false);
+});
+
+test('an unpinned chat model refuses before any hold or fetch on the chat leg (PM-Q16A-DECIDE-PIN-PRECHECK-20261213)', async () => {
+  // Pins live in the roster; z-ai/glm-5.3 is deliberately unpinned until PM unit ROSTER-REFRESH-PIN.
+  assert.equal(providerPinOf(LLM_FALLBACK_MODEL), null);
+  const { fetchImpl, calls } = scripted(url => {
+    if (url === DECISIONS_URL) return jsonResponse(400, { error: { message: 'no', code: 400 } });
+    throw new Error(`unexpected ${url}`);
+  });
+  const { ledger, log } = fakeLedger();
+  const result = await decide({ ...base({ recordId: 'jdg_unpinned' }), fetchImpl, ledger });
+  assert.equal(result.verdict, 'fallback_rule');
+  assert.equal(result.provider_path, 'rule');
+  assert.equal(calls.filter(call => call.url === CHAT_URL).length, 0);
+  assert.equal(log.reserve.filter(row => row.attempt_id.endsWith('-llm')).length, 0);
+  assert.equal(log.pending.filter(row => row.reason === 'llm_error').length, 0);
 });
 
 test('a chat error carrying a generation remains held for reconciliation', async () => {
