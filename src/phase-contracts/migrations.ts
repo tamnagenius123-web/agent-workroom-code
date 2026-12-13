@@ -42,6 +42,8 @@ export const MIGRATION_REGISTRY = {
   '0082': { unit: 'G2 execution checkpoints and interrupts (0082_g2_interrupt_resume.sql)', status: 'used' },
   '0083': { unit: 'wrk_ credential usage signal (0083_agent_credential_usage.sql, muse/wrk-usage-audit)', status: 'used' },
   '0084': { unit: 'U8-G6 unit lease generation fence (0084_unit_lease_generation.sql)', status: 'used' },
+  '0085': { unit: 'ORCH-B2 mem tiers, open PR #52', status: 'reserved' },
+  '0086': { unit: 'U2.4a-CAP-LATCH budget cap breach latch and owner reset audit (0086_budget_cap_latch.sql)', status: 'used' },
 } as const;
 export type ReservedMigration = keyof typeof MIGRATION_REGISTRY;
 
