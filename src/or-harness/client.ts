@@ -29,6 +29,8 @@ export interface RosterModel {
   role_hints: string;
   mapping_note?: string;
   alt_ids?: string[];
+  /** Owner-directed provider pin: order_slug is sent, response_name must come back. */
+  provider_pin?: { order_slug: string; response_name: string };
 }
 
 export interface Roster {
@@ -358,6 +360,23 @@ function usableKey(apiKey: string | undefined): string | null {
   return apiKey;
 }
 
+/** Parse the pin at the read boundary; anything malformed counts as no pin. */
+function providerPinOf(model: string): { order_slug: string; response_name: string } | null {
+  const row = findModel(loadRoster(), model);
+  const raw: unknown = row ? Reflect.get(row, 'provider_pin') : undefined;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const slug: unknown = Reflect.get(raw, 'order_slug');
+  const name: unknown = Reflect.get(raw, 'response_name');
+  if (typeof slug !== 'string' || slug.length === 0 || typeof name !== 'string' || name.length === 0) return null;
+  return { order_slug: slug, response_name: name };
+}
+
+function providerOf(body: unknown): string | null {
+  if (!body || typeof body !== 'object') return null;
+  const provider = (body as { provider?: unknown }).provider;
+  return typeof provider === 'string' && provider.length > 0 ? provider : null;
+}
+
 export async function chatOnce(input: {
   model: string;
   prompt: string;
@@ -369,6 +388,8 @@ export async function chatOnce(input: {
   const key = usableKey(input.apiKey);
   if (!key) throw new OpenRouterError('missing_api_key', { retryable: false });
   if (!Number.isFinite(input.timeoutMs) || input.timeoutMs <= 0) throw new OpenRouterError('bad_timeout', { retryable: false });
+  const pin = providerPinOf(input.model);
+  if (!pin) throw new OpenRouterError('provider_pin_missing', { retryable: false });
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), input.timeoutMs);
   try {
@@ -383,6 +404,7 @@ export async function chatOnce(input: {
           model: input.model,
           messages: [{ role: 'user', content: input.prompt }],
           max_tokens: input.maxTokens,
+          provider: { order: [pin.order_slug], allow_fallbacks: false },
         }),
         signal: controller.signal,
       });
@@ -404,6 +426,11 @@ export async function chatOnce(input: {
       });
     }
     if (!generation_id) throw new OpenRouterError('no_generation_id', { status: response.status, retryable: false, text, usage });
+    // A routed-elsewhere answer is unusable but was paid for: keep the id so the hold settles honestly.
+    const served = providerOf(body);
+    if (served !== null && served !== pin.response_name) {
+      throw new OpenRouterError('provider_mismatch', { status: response.status, generation_id, retryable: false, usage });
+    }
     return { generation_id, text, usage };
   } finally {
     clearTimeout(timer);
@@ -424,6 +451,7 @@ export async function sendReservedChat(input: Parameters<typeof chatOnce>[0] & {
   if (typeof input.prompt !== 'string' || !Number.isSafeInteger(input.maxTokens) || input.maxTokens < 1) {
     throw new OpenRouterError('reservation_request_invalid', { retryable: false });
   }
+  if (!providerPinOf(input.model)) throw new OpenRouterError('provider_pin_missing', { retryable: false });
   await input.ledger.assertReservation({ ...input.reservation, prompt_chars: input.prompt.length, max_tokens: input.maxTokens });
   return chatOnce(input);
 }

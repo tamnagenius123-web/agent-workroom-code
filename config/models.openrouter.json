@@ -22,7 +22,11 @@
         "completion": 0.5
       },
       "max_completion_tokens": 943717,
-      "role_hints": "cheap fast worker; bulk drafting, extraction"
+      "role_hints": "cheap fast worker; bulk drafting, extraction",
+      "provider_pin": {
+        "order_slug": "gmicloud/fp8",
+        "response_name": "GMICloud"
+      }
     },
     {
       "requested": "GLM 5.3",
@@ -38,7 +42,11 @@
         "completion": 1.4
       },
       "max_completion_tokens": 943718,
-      "role_hints": "general reasoning/coding worker"
+      "role_hints": "general reasoning/coding worker",
+      "provider_pin": {
+        "order_slug": "novita/fp8",
+        "response_name": "Novita"
+      }
     },
     {
       "requested": "MiMo v2.6 pro",
