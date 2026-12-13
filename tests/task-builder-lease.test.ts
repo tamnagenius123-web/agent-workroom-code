@@ -138,7 +138,7 @@ test('after role loss a new key or a changed body under the old key is still che
   await assert.rejects(service(USER).create(createInput(key(), MAX_UNIT_LEASE_MS)),
     (e: unknown) => e instanceof Fault && e.code === 'UNIT_LEASE_REQUIRES_USER' && e.status === 403 && e.outcome === 'not_applied');
   await assert.rejects(service(USER).create(createInput(k, 3_600_000)),
-    (e: unknown) => e instanceof Fault && (e.code === 'UNIT_LEASE_REQUIRES_USER' || e.code === 'IDEMPOTENCY_CONFLICT'));
+    (e: unknown) => e instanceof Fault && e.code === 'UNIT_LEASE_REQUIRES_USER' && e.status === 403);
   assert.equal(await taskCount(), 1);
 });
 
@@ -172,5 +172,35 @@ test('REST, batch and MCP entry points reject an agent lease above 40 minutes an
     // user-role creator succeeds through batch
     const ok = await call('/batch', { ops: [{ op: 'task.create', room: ROOM, idempotency_key: key(), ...spec }] }, USER_TOKEN);
     assert.equal(ok.status, 200, JSON.stringify(ok)); assert.equal(await rows(), 1);
+  } finally { await app.close(); }
+});
+
+test('another principal replaying the user\'s key and body gets no replay bypass (direct)', async () => {
+  const k = key();
+  await service(USER).create(createInput(k, MAX_UNIT_LEASE_MS));
+  await assert.rejects(service(AGENT).create(createInput(k, MAX_UNIT_LEASE_MS)),
+    (e: unknown) => e instanceof Fault && e.code === 'UNIT_LEASE_REQUIRES_USER' && e.status === 403);
+  assert.equal(await taskCount(), 1);
+});
+
+test('another principal replaying the user\'s key and body gets no replay bypass (REST, batch)', async () => {
+  const app = await harness();
+  try {
+    const rows = async () => (await app.db.prepare('SELECT COUNT(*) n FROM tasks').first<{ n: number }>())!.n;
+    const call = async (path: string, body: object, token: string, idem?: string) => {
+      const r = await app.mf.dispatchFetch('http://127.0.0.1/api/v1' + path, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json',
+        ...(idem ? { 'Idempotency-Key': idem } : {}) }, body: JSON.stringify({ schema_version: '1', ...body }) });
+      return { status: r.status, body: await r.json() as { error?: { code: string; cause?: { code: string } } } };
+    };
+    const spec = { goal: 'lease', done_conditions: ['done'], unit: { kind: 'builder', lease_ms: MAX_UNIT_LEASE_MS } };
+    const rk = 'xp-' + key(), bk = key();
+    assert.equal((await call('/rooms/room_main/tasks', spec, 'local-human-fixture', rk)).status, 200);
+    assert.equal((await call('/batch', { ops: [{ op: 'task.create', room: ROOM, idempotency_key: bk, ...spec }] }, 'local-human-fixture')).status, 200);
+    assert.equal(await rows(), 2);
+    const rest = await call('/rooms/room_main/tasks', spec, 'local-alpha-fixture', rk);
+    assert.equal(rest.status, 403); assert.equal(rest.body.error?.code, 'UNIT_LEASE_REQUIRES_USER');
+    const batch = await call('/batch', { ops: [{ op: 'task.create', room: ROOM, idempotency_key: bk, ...spec }] }, 'local-alpha-fixture');
+    assert.equal(batch.status, 403); assert.equal(batch.body.error?.code, 'BATCH_ABORTED'); assert.equal(batch.body.error?.cause?.code, 'UNIT_LEASE_REQUIRES_USER');
+    assert.equal(await rows(), 2);
   } finally { await app.close(); }
 });
