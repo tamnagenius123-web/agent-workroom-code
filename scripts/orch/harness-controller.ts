@@ -1,22 +1,14 @@
 import { z } from 'zod';
 import { harnessAdmissionSchema, harnessProposalSchema, HarnessHold, type HarnessAdmission, type HarnessProposal } from './harness-contract.ts';
 import type { NativeTask } from './native-contract.ts';
+import { FAILURE_CLASSES, type FailureClass } from './failure-class.ts';
 
 /**
- * Observation vocabulary for the rule controller.
- * Unify with scripts/orch/failure-class.ts when that module lands.
- * This unit does not create or import that file.
+ * Observation vocabulary for the rule controller: the single failure taxonomy
+ * from failure-class.ts (LOCAL_* names kept as aliases of it).
  */
-export const LOCAL_FAILURE_CLASSES = [
-  'knowledge_gap',
-  'missing_tool',
-  'wrong_representation',
-  'insufficient_compute',
-  'bad_procedure',
-  'invalid_evidence',
-  'ambiguous_goal',
-] as const;
-export type LocalFailureClass = (typeof LOCAL_FAILURE_CLASSES)[number];
+export const LOCAL_FAILURE_CLASSES = FAILURE_CLASSES;
+export type LocalFailureClass = FailureClass;
 
 /** Same class at least twice. One failure, or two different classes, does not switch. */
 export const REPEATED_FAILURE_THRESHOLD = 2;

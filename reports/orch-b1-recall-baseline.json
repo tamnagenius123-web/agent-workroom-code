@@ -1,0 +1,5 @@
+{
+  "metric": "macro-average recall of expected message ids",
+  "recall@5": 1,
+  "recall@10": 1
+}
