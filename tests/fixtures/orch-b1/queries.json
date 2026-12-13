@@ -1,0 +1,150 @@
+[
+  {
+    "id": "q-lease",
+    "query": "expired heartbeat releases the lease",
+    "expected": [
+      "rm-002"
+    ]
+  },
+  {
+    "id": "q-raw",
+    "query": "synthetic summary raw transcript",
+    "expected": [
+      "rm-003",
+      "rm-037"
+    ]
+  },
+  {
+    "id": "q-cap",
+    "query": "twenty dollar cap",
+    "expected": [
+      "rm-004",
+      "rm-019"
+    ]
+  },
+  {
+    "id": "q-lane",
+    "query": "worktree branch per lane",
+    "expected": [
+      "rm-005"
+    ]
+  },
+  {
+    "id": "q-author",
+    "query": "author never verifier same unit",
+    "expected": [
+      "rm-006"
+    ]
+  },
+  {
+    "id": "q-registry",
+    "query": "registry reserve migration number",
+    "expected": [
+      "rm-007"
+    ]
+  },
+  {
+    "id": "q-daytona",
+    "query": "daytona archived hosted sandbox",
+    "expected": [
+      "rm-008",
+      "rm-023"
+    ]
+  },
+  {
+    "id": "q-fold",
+    "query": "nightly consolidation superseded_by dry run",
+    "expected": [
+      "rm-009",
+      "rm-024"
+    ]
+  },
+  {
+    "id": "q-role",
+    "query": "role catalog fixed builder reviewer",
+    "expected": [
+      "rm-010"
+    ]
+  },
+  {
+    "id": "q-claim",
+    "query": "claim predicted outcome spec rejected",
+    "expected": [
+      "rm-011"
+    ]
+  },
+  {
+    "id": "q-pool",
+    "query": "prewarmed sandbox pool rss budget",
+    "expected": [
+      "rm-012"
+    ]
+  },
+  {
+    "id": "q-hook",
+    "query": "finish hook exact pushed sha",
+    "expected": [
+      "rm-013"
+    ]
+  },
+  {
+    "id": "q-mismatch",
+    "query": "pushed sha mismatch rejected",
+    "expected": [
+      "rm-013",
+      "rm-033"
+    ]
+  },
+  {
+    "id": "q-suite",
+    "query": "incremental diff full suite before merge",
+    "expected": [
+      "rm-015",
+      "rm-034"
+    ]
+  },
+  {
+    "id": "q-alarm",
+    "query": "verify queue alarm twice builder",
+    "expected": [
+      "rm-016"
+    ]
+  },
+  {
+    "id": "q-agent",
+    "query": "markdown prompt tool manifest eval file",
+    "expected": [
+      "rm-017",
+      "rm-036"
+    ]
+  },
+  {
+    "id": "q-client",
+    "query": "openrouter client dispatch",
+    "expected": [
+      "rm-014",
+      "rm-031"
+    ]
+  },
+  {
+    "id": "q-quota",
+    "query": "quota ledger export",
+    "expected": [
+      "rm-039"
+    ]
+  },
+  {
+    "id": "q-wasm",
+    "query": "wasm fence digest",
+    "expected": [
+      "rm-040"
+    ]
+  },
+  {
+    "id": "q-bloom",
+    "query": "bloom shard token",
+    "expected": [
+      "rm-041"
+    ]
+  }
+]
