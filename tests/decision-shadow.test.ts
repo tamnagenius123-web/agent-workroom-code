@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { build } from 'esbuild';
 import { Miniflare } from 'miniflare';
 import { readFileSync } from 'node:fs';
-import { DECISION_LIVE_ENABLED } from '../src/decision/config.ts';
+import { DECISION_LIVE_ENABLED, DECISION_SHADOW_PAID_ENABLED } from '../src/decision/config.ts';
 import { loadRoster } from '../src/decision/llm-fallback.ts';
 import type { FetchLike } from '../src/decision/llm-fallback.ts';
 import { claimUnitId, shadowClaim } from '../src/server/decision-shadow.ts';
@@ -82,7 +82,7 @@ test('a present judgments table records the shadow row', async () => {
   }
 });
 
-test('a configured claim records d1 and does not call Decider', async () => {
+test('an opted-in paid shadow records d1 and does not call Decider', async () => {
   const { mf, db, env } = await database();
   const calls: { url: string; body: string }[] = [];
   try {
@@ -99,7 +99,7 @@ test('a configured claim records d1 and does not call Decider', async () => {
         usage: { input_tokens: 20, output_tokens: 4, cost: 0.0000384, is_byok: false, cost_details: { upstream_inference_cost: 0.0000384, upstream_inference_prompt_cost: 0.0000384, upstream_inference_completions_cost: 0 } },
       }), { status: 200, headers: { 'content-type': 'application/json' } });
     };
-    const result = await shadowClaim({ ...env, OPENROUTER_API_KEY: KEY }, 'unit-3', fetchImpl);
+    const result = await shadowClaim({ ...env, OPENROUTER_API_KEY: KEY }, 'unit-3', fetchImpl, { paid: true });
     assert.equal(result.applied, false);
     assert.equal(result.verdict, 'act');
     assert.equal(calls.length, 1);
@@ -109,6 +109,33 @@ test('a configured claim records d1 and does not call Decider', async () => {
     assert.equal(row?.provider_path, 'd1');
     assert.equal(row?.model, 'liquid/d1.2-ultra');
     assert.equal(row?.verdict, 'act');
+  } finally {
+    await mf.dispose();
+  }
+});
+
+test('a configured claim makes no paid call while the paid shadow is disabled', async () => {
+  const { mf, db, env } = await database();
+  const calls: string[] = [];
+  try {
+    const judgments = readFileSync(new URL('../migrations/0078_judgments.sql', import.meta.url), 'utf8');
+    const budget = readFileSync(new URL('../migrations/0028_budget_ledger.sql', import.meta.url), 'utf8');
+    await db.batch([...statements(budget, db), ...statements(judgments, db)]);
+    const fetchImpl: FetchLike = async input => {
+      calls.push(String(input));
+      throw new Error('paid shadow call');
+    };
+    assert.equal(DECISION_SHADOW_PAID_ENABLED, false);
+    const result = await shadowClaim({ ...env, OPENROUTER_API_KEY: KEY }, 'unit-4', fetchImpl);
+    assert.equal(result.applied, false);
+    assert.equal(result.verdict, 'fallback_rule');
+    assert.equal(calls.length, 0);
+    const held = await db.prepare('SELECT COUNT(*) AS n FROM budget_reservations').first<{ n: number }>();
+    assert.equal(held?.n, 0);
+    const row = await db.prepare('SELECT provider_path, verdict, consumed_by FROM judgments').first<{ provider_path: string; verdict: string; consumed_by: string | null }>();
+    assert.equal(row?.provider_path, 'rule');
+    assert.equal(row?.verdict, 'fallback_rule');
+    assert.equal(row?.consumed_by, null);
   } finally {
     await mf.dispose();
   }

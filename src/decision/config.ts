@@ -26,6 +26,14 @@ export interface DecisionConfig {
 
 export const DECISION_LIVE_ENABLED = false;
 
+/**
+ * Shadow judgments on the claim path make no paid model call while this is false.
+ * They record a rule-only judgment: no OpenRouter request and no budget reservation.
+ * Turning it on spends from the one project pool on every REST claim, so it is a
+ * reviewed code change (owner bars Q9/Q10, 2026-12-13), never an env or secret flip.
+ */
+export const DECISION_SHADOW_PAID_ENABLED = false;
+
 /** Liquid d1.2-ultra. Do not send `~liquid/...-latest`. */
 export const D1_ULTRA_REQUEST_MODEL = 'liquid/d1.2-ultra';
 export const D1_ULTRA_SERVED_PREFIX = 'liquid/d1.2-ultra';

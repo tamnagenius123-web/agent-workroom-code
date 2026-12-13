@@ -942,6 +942,15 @@ test('decision code does not read the environment or the global fetch, and only 
   assert.equal(readFileSync('src/decision/sweep.ts', 'utf8').includes('openrouter'), false);
   assert.equal(readFileSync('src/decision/llm-fallback.ts', 'utf8').includes('node:fs'), false);
   assert.equal(readFileSync('src/decision/config.ts', 'utf8').includes('DECISION_LIVE_ENABLED = false'), true);
+  assert.equal(readFileSync('src/decision/config.ts', 'utf8').includes('DECISION_SHADOW_PAID_ENABLED = false'), true);
+  // The code constant is the only switch for a paid shadow: the worker passes no options,
+  // and no production file opts in on its own.
+  const worker = readFileSync(join('src', 'server', 'worker.ts'), 'utf8');
+  assert.equal(worker.match(/shadowClaim\(/g)?.length, 1);
+  assert.equal(worker.includes('shadowClaim(env as ShadowEnv, unit)'), true);
+  for (const file of walk('src')) {
+    assert.equal(/\bpaid\s*:\s*true\b/.test(readFileSync(file, 'utf8')), false, file);
+  }
   const shadowPath = join('src', 'server', 'decision-shadow.ts');
   for (const file of walk('src')) {
     if (file.includes(`${sep}decision${sep}`)) continue;
