@@ -361,7 +361,7 @@ function usableKey(apiKey: string | undefined): string | null {
 }
 
 /** Parse the pin at the read boundary; anything malformed counts as no pin. */
-function providerPinOf(model: string): { order_slug: string; response_name: string } | null {
+export function providerPinOf(model: string): { order_slug: string; response_name: string } | null {
   const row = findModel(loadRoster(), model);
   const raw: unknown = row ? Reflect.get(row, 'provider_pin') : undefined;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -371,10 +371,10 @@ function providerPinOf(model: string): { order_slug: string; response_name: stri
   return { order_slug: slug, response_name: name };
 }
 
-function providerOf(body: unknown): string | null {
-  if (!body || typeof body !== 'object') return null;
-  const provider = (body as { provider?: unknown }).provider;
-  return typeof provider === 'string' && provider.length > 0 ? provider : null;
+/** Absent: no claim made. Present: must be the exact pinned name; any other shape is a mismatch. */
+function providerClaim(body: unknown): { present: false } | { present: true; value: unknown } {
+  if (!body || typeof body !== 'object' || Array.isArray(body) || !Object.hasOwn(body, 'provider')) return { present: false };
+  return { present: true, value: Reflect.get(body, 'provider') };
 }
 
 export async function chatOnce(input: {
@@ -427,8 +427,8 @@ export async function chatOnce(input: {
     }
     if (!generation_id) throw new OpenRouterError('no_generation_id', { status: response.status, retryable: false, text, usage });
     // A routed-elsewhere answer is unusable but was paid for: keep the id so the hold settles honestly.
-    const served = providerOf(body);
-    if (served !== null && served !== pin.response_name) {
+    const claim = providerClaim(body);
+    if (claim.present && claim.value !== pin.response_name) {
       throw new OpenRouterError('provider_mismatch', { status: response.status, generation_id, retryable: false, usage });
     }
     return { generation_id, text, usage };

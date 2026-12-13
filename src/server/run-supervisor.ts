@@ -6,7 +6,7 @@ import { sha256 } from '../auth/crypto.ts';
 import { z } from 'zod';
 import {
   sendReservedChat, estimateMicroUsd, getGenerationCost, loadRoster, reservationMicroUsd, OpenRouterError,
-  COUNTED_HOLD_STATES,
+  COUNTED_HOLD_STATES, providerPinOf,
   type ChatUsage, type FetchLike, type SettleInput,
 } from '../or-harness/client.ts';
 import type { Database } from './db.ts';
@@ -786,6 +786,14 @@ async function superviseOwnedRun(db: Database, input: ActiveRunInput): Promise<R
       await save(db, input, bound, 'reserved', null, trace, ids);
       await saveCheckpoint(db, input, 'reserved', { resumed_delta: input.resume ? 1 : 0 });
     } else {
+      if (!providerPinOf(input.model)) {
+        // Refuse before any hold exists: an unpinned model can never reach the provider.
+        trace.push(event(input, 'reserve', false, 'provider_pin_missing'));
+        const receiptId = await receipt(db, input, 'FAIL', 'provider_pin_missing', ids);
+        await save(db, input, bound, 'rejected', 'provider_pin_missing', trace, { ...ids, receipt_id: receiptId });
+        await saveCheckpoint(db, input, 'rejected');
+        return { state: 'rejected', failure: 'provider_pin_missing', disposition: 'FAIL', ...ids, receipt_id: receiptId, trace, fetches };
+      }
       const roster = loadRoster();
       const estimate = estimateMicroUsd(input.model, input.prompt.length, input.max_tokens, roster);
       const hold = reservationMicroUsd(estimate);
