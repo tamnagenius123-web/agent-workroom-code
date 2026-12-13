@@ -13,8 +13,8 @@ const ALPHA = { Authorization: 'Bearer local-alpha-fixture' };
 const BETA = { Authorization: 'Bearer local-beta-fixture' };
 const ENDPOINT = digest('http://127.0.0.1');
 
-type Mode = 'ok' | 'lost' | 'costly';
-interface Provider { mode: Mode; chat: number; gen: number; onChat?: () => Promise<void>; blocked: string[] }
+type Mode = 'ok' | 'lost' | 'costly' | 'late' | 'over_hold';
+interface Provider { mode: Mode; chat: number; gen: number; released?: boolean; cost?: number; onChat?: () => Promise<void>; blocked: string[] }
 function provider(mode: Mode): Provider { return { mode, chat: 0, gen: 0, blocked: [] }; }
 function outbound(p: Provider) {
   return async (request: Request): Promise<Response> => {
@@ -26,8 +26,11 @@ function outbound(p: Provider) {
     }
     if (request.method === 'GET' && request.url.startsWith(GENERATION)) {
       p.gen++;
-      // 'costly' reports 5 USD for one call: far above the 782 micro-USD hold and the cap.
-      return Response.json({ data: { id: 'gen-e2e', total_cost: p.mode === 'costly' ? 5 : 0.000021, tokens_prompt: 4, tokens_completion: 2, provider_name: 'mock', model: 'z-ai/glm-5.3-flash' } });
+      // 'costly' reports 5 USD for one call: far above the 845 micro-USD hold and the cap.
+      // 'late' hides the cost (404) until released, then reports 5 USD. 'over_hold' reports 1000 micro-USD: above the hold, far below the cap.
+      if (p.mode === 'late' && !p.released) return new Response('not yet', { status: 404 });
+      const total = p.cost !== undefined ? p.cost : p.mode === 'costly' || p.mode === 'late' ? 5 : p.mode === 'over_hold' ? 0.001 : 0.000021;
+      return Response.json({ data: { id: 'gen-e2e', total_cost: total, tokens_prompt: 4, tokens_completion: 2, provider_name: 'mock', model: 'z-ai/glm-5.3-flash' } });
     }
     p.blocked.push(request.method + ' ' + request.url);
     return new Response('blocked', { status: 599 });
@@ -343,11 +346,16 @@ test('counterexample (d1) cap below the reservation: refused before any provider
   } finally { await app.close(); }
 });
 
-// RED against main: the cap is enforced only at reservation time. dispatch-wire.ts:335 and :342 settle an
-// actual that exceeds the hold (and the cap) as state 'settled' with flag 'over_budget'; supervisor then
-// reports PASS and the driver submits. The roadmap requires cap overrun to be refused/held. Separate fix unit.
-test('counterexample (d2) provider reports cost beyond the hold and the cap: never a clean settled success',
-  { todo: 'RED: actual cost above hold/cap is settled as over_budget PASS and submitted (src/server/dispatch-wire.ts:335,342)' }, async () => {
+// U2.1: the cap is enforced at reservation time and dispatch-wire.ts settles an actual above the hold honestly as
+// 'settled' + flag 'over_budget'. The supervisor must never turn that into PASS: run rejected spend_over_hold, driver HOLDs.
+const spendSnap = async (app: App) => ({
+  actuals: await all(app, 'SELECT id,reservation_id,generation_id,micro_usd,flag FROM budget_actuals'),
+  reservations: await all(app, 'SELECT reservation_id,state,micro_usd,flag FROM budget_reservations'),
+  runs: await all(app, 'SELECT run_id,state,failure,receipt_id,artifact_id FROM execution_runs'),
+  receipts: await all(app, 'SELECT receipt_id,disposition FROM execution_receipts'),
+});
+
+test('counterexample (d2) provider reports cost beyond the hold and the cap: never a clean settled success', async () => {
   const p = provider('costly');
   const app = await open(p);
   try {
@@ -358,11 +366,148 @@ test('counterexample (d2) provider reports cost beyond the hold and the cap: nev
     const actuals = await all<{ micro_usd: number; flag: string | null }>(app, 'SELECT micro_usd,flag FROM budget_actuals');
     const res = (await one<{ state: string; micro_usd: number; flag: string | null }>(app, 'SELECT state,micro_usd,flag FROM budget_reservations WHERE attempt_id=?', a.attempt_id))!;
     console.log('G1_CE_D2 ' + JSON.stringify({ driver: summary, run_state: row.state, failure: row.failure, reservation: res, actuals }));
-    // Roadmap: cap overrun must be refused/held; the run must not be reported settled-PASS and submitted.
     assert.equal(summary.disposition, 'HOLD', JSON.stringify(summary));
     assert.equal(a.submission, undefined);
-    assert.notEqual(row.state, 'settled');
-    const total = actuals.reduce((s, x) => s + x.micro_usd, 0);
-    assert.ok(total <= 3_000_000, `recorded spend ${total} exceeds cap 3000000`);
+    assert.ok(!r.trace.some(t => /\/submit/.test(t)));
+    assert.equal(row.state, 'rejected');
+    assert.equal(row.failure, 'spend_over_hold');
+    assert.equal(await n(app, 'SELECT COUNT(*) AS n FROM execution_receipts WHERE run_id=? AND disposition=?', a.run_id, 'PASS'), 0);
+    // Recording stays honest: the real actual is kept, flagged. Recorded spend may exceed the cap; the guarantee is no green and no further admission.
+    assert.deepEqual(actuals, [{ micro_usd: 5_000_000, flag: 'over_budget' }]);
+    assert.deepEqual(res, { state: 'settled', micro_usd: 845, flag: 'over_budget' });
+    assert.equal(p.chat, 1);
+    const before = await spendSnap(app);
+    for (const path of ['/execution-runs', '/execution-runs/resume']) {
+      const rep = await app.mf.dispatchFetch(ROOT + path, { method: 'POST', headers: { ...ALPHA, 'Content-Type': 'application/json' }, body: JSON.stringify(a.envelope) });
+      const body = await rep.json() as { data?: { state: string; fetches: number } };
+      assert.equal(rep.status, 200, path + JSON.stringify(body));
+      assert.equal(body.data?.state, 'rejected', path);
+      assert.equal(body.data?.fetches, 0, path + ' made no provider calls');
+    }
+    assert.deepEqual(await spendSnap(app), before);
+    assert.equal(p.chat, 1);
   } finally { await app.close(); }
 });
+
+test('R2 late cost: cost unknown first, reconcile returns 5 USD, disposition is FAIL never PASS', async () => {
+  const p = provider('late');
+  const app = await open(p);
+  try {
+    const r = rig(app);
+    const summary = await drive(r);
+    assert.equal(summary.disposition, 'HOLD', JSON.stringify(summary));
+    const a = r.journal().attempts[0]!;
+    assert.equal((await one<RunRow>(app, 'SELECT * FROM execution_runs WHERE run_id=?', a.run_id))!.state, 'unknown');
+    p.released = true;
+    const rep = await app.mf.dispatchFetch(ROOT + '/execution-runs/reconcile', { method: 'POST', headers: { ...ALPHA, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ schema_version: '1', run_id: a.run_id }) });
+    const body = await rep.json() as { data?: { disposition: string; state: string; failure: string | null } };
+    assert.equal(rep.status, 200, JSON.stringify(body));
+      assert.equal(body.data?.disposition, 'FAIL', JSON.stringify(body));
+    const row = (await one<RunRow>(app, 'SELECT * FROM execution_runs WHERE run_id=?', a.run_id))!;
+    assert.equal(row.state, 'rejected');
+    assert.equal(row.failure, 'spend_over_hold');
+    assert.equal(await n(app, 'SELECT COUNT(*) AS n FROM execution_receipts WHERE run_id=? AND disposition=?', a.run_id, 'PASS'), 0);
+    assert.deepEqual(await all(app, 'SELECT micro_usd,flag FROM budget_actuals'), [{ micro_usd: 5_000_000, flag: 'over_budget' }]);
+  } finally { await app.close(); }
+});
+
+test('R3 latch: after a cap overrun a second task is held with no provider call and no new reservation', async () => {
+  const p = provider('costly');
+  const app = await open(p);
+  try {
+    const first = rig(app);
+    assert.equal((await drive(first)).disposition, 'HOLD');
+    assert.equal(p.chat, 1);
+    const made = await app.mf.dispatchFetch(ROOT + '/tasks', { method: 'POST',
+      headers: { ...ALPHA, 'Content-Type': 'application/json', 'Idempotency-Key': 'g1-e2e-create-0002' },
+      body: JSON.stringify({ schema_version: '1', goal: 'second job', done_conditions: ['Produce more text'] }) });
+    assert.ok(made.status === 200 || made.status === 201, 'second task create ' + made.status);
+    const second = rig(app);
+    const summary = await drive(second);
+    assert.equal(summary.disposition, 'HOLD', JSON.stringify(summary));
+    assert.equal(p.chat, 1, 'no second provider call');
+    assert.equal(await n(app, 'SELECT COUNT(*) AS n FROM budget_reservations'), 1);
+    const rows = await all<{ failure: string | null }>(app, 'SELECT failure FROM execution_runs');
+    console.log('G1_R3 ' + JSON.stringify({ driver: summary.reason, runs: rows }));
+    assert.ok(rows.some(x => x.failure === 'cap_overflow') || /cap_overflow/.test(JSON.stringify(summary)), JSON.stringify({ summary, rows }));
+  } finally { await app.close(); }
+});
+
+// Default under the current design; an owner decision may relax it. Recorded actual 1000 > hold 845, far below the cap.
+test('R4 within-cap over-hold (default policy, owner may change): actual above the hold is FAIL spend_over_hold, not PASS', async () => {
+  const p = provider('over_hold');
+  const app = await open(p);
+  try {
+    const r = rig(app);
+    const summary = await drive(r);
+    assert.equal(summary.disposition, 'HOLD', JSON.stringify(summary));
+    const a = r.journal().attempts[0]!;
+    assert.equal(a.submission, undefined);
+    const row = (await one<RunRow>(app, 'SELECT * FROM execution_runs WHERE run_id=?', a.run_id))!;
+    assert.equal(row.state, 'rejected');
+    assert.equal(row.failure, 'spend_over_hold');
+    assert.equal(await n(app, 'SELECT COUNT(*) AS n FROM execution_receipts WHERE run_id=? AND disposition=?', a.run_id, 'PASS'), 0);
+    assert.deepEqual(await all(app, 'SELECT micro_usd,flag FROM budget_actuals'), [{ micro_usd: 1000, flag: 'over_budget' }]);
+  } finally { await app.close(); }
+});
+
+// F1/F2: crash-window resumes of an over-hold run. The run is first driven to the honest over_budget settle (rejected),
+// then forged back to a mid-run checkpoint (as if the process died after the settle) and resumed through the worker.
+async function forgeCheckpoint(app: App, runId: string, step: 'tool' | 'artifact') {
+  await app.db.prepare('DELETE FROM execution_receipts WHERE run_id=?').bind(runId).all();
+  if (step === 'artifact') {
+    await app.db.prepare(`INSERT INTO messages(id,room_id,actor_id,text,format,created_at) SELECT 'art_forged','room_main',principal_id,'hello from model','text','2026-12-13T00:00:00.000Z' FROM execution_runs WHERE run_id=?`).bind(runId).all();
+    await app.db.prepare("UPDATE execution_runs SET artifact_id='art_forged' WHERE run_id=?").bind(runId).all();
+  }
+  await app.db.prepare('UPDATE execution_runs SET state=?,failure=NULL,receipt_id=NULL WHERE run_id=?').bind(step, runId).all();
+  await app.db.prepare('UPDATE execution_checkpoints SET checkpoint_step=? WHERE run_id=?').bind(step, runId).all();
+}
+for (const step of ['tool', 'artifact'] as const) {
+  test(`F1 resume from ${step} checkpoint of an over-hold run is FAIL spend_over_hold, never PASS` + (step === 'tool' ? ', and publishes no artifact (F2)' : ''), async () => {
+    const p = provider('costly');
+    const app = await open(p);
+    try {
+      const r = rig(app);
+      assert.equal((await drive(r)).disposition, 'HOLD');
+      const a = r.journal().attempts[0]!;
+      const msgs = () => n(app, "SELECT COUNT(*) AS n FROM messages WHERE actor_id=?", r.journal().principal_id);
+      const before = await msgs();
+      await forgeCheckpoint(app, a.run_id, step);
+      const forgedMsgs = await msgs();
+      const rep = await app.mf.dispatchFetch(ROOT + '/execution-runs/resume', { method: 'POST', headers: { ...ALPHA, 'Content-Type': 'application/json' }, body: JSON.stringify(a.envelope) });
+      const body = await rep.json() as { data?: { state: string; failure: string | null; disposition: string } };
+      assert.equal(rep.status, 200, JSON.stringify(body));
+      assert.equal(body.data?.disposition, 'FAIL', JSON.stringify(body));
+      assert.equal(body.data?.failure, 'spend_over_hold', JSON.stringify(body));
+      const row = (await one<RunRow>(app, 'SELECT * FROM execution_runs WHERE run_id=?', a.run_id))!;
+      assert.equal(row.state, 'rejected'); assert.equal(row.failure, 'spend_over_hold');
+      assert.equal(await n(app, 'SELECT COUNT(*) AS n FROM execution_receipts WHERE run_id=? AND disposition=?', a.run_id, 'PASS'), 0);
+      assert.equal(await msgs(), forgedMsgs, 'resume published no new artifact message (before=' + before + ')');
+      assert.equal(p.chat, 1);
+    } finally { await app.close(); }
+  });
+}
+
+for (const [label, cost, expectPass] of [['actual == hold (845)', 0.000845, true], ['actual == hold + 1 (846)', 0.000846, false]] as const) {
+  test(`boundary: ${label} ${expectPass ? 'passes with flag null' : 'fails spend_over_hold'}`, async () => {
+    const p = provider('ok'); p.cost = cost;
+    const app = await open(p);
+    try {
+      const r = rig(app);
+      const summary = await drive(r);
+      const a = r.journal().attempts[0]!;
+      const row = (await one<RunRow>(app, 'SELECT * FROM execution_runs WHERE run_id=?', a.run_id))!;
+      const act = await all<{ micro_usd: number; flag: string | null }>(app, 'SELECT micro_usd,flag FROM budget_actuals');
+      if (expectPass) {
+        assert.equal(summary.disposition, 'AWAITING_REVIEW', JSON.stringify(summary));
+        assert.deepEqual(act, [{ micro_usd: 845, flag: null }]);
+        assert.equal(row.state, 'settled');
+      } else {
+        assert.equal(summary.disposition, 'HOLD', JSON.stringify(summary));
+        assert.deepEqual(act, [{ micro_usd: 846, flag: 'over_budget' }]);
+        assert.equal(row.state, 'rejected'); assert.equal(row.failure, 'spend_over_hold');
+      }
+    } finally { await app.close(); }
+  });
+}

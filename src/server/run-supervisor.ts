@@ -901,6 +901,18 @@ async function superviseOwnedRun(db: Database, input: ActiveRunInput): Promise<R
     } : null;
   }
 
+  // A provider actual above the reservation hold is recorded honestly (flag over_budget) but never earns PASS.
+  let overHold = false;
+  if (actual && !alreadySettled) {
+    const hold = await reservationById(db, reservationId);
+    overHold = hold !== null && actual.micro_usd > hold.micro_usd;
+  } else if (alreadySettled && reservationId) {
+    // Crash window: the honest over_budget settle already happened, so the reservation's own flag is the source of truth.
+    const flagged = await db.prepare(`SELECT 1 AS n FROM budget_reservations WHERE reservation_id=? AND flag='over_budget'`)
+      .bind(reservationId).first<{ n: number }>();
+    overHold = flagged !== null;
+  }
+
   if (authFailureAfterModel === 'cancel_mid_run') {
     if (!alreadySettled) {
       if (actual) await ledger.settle(reservationId, actual);
@@ -944,7 +956,7 @@ async function superviseOwnedRun(db: Database, input: ActiveRunInput): Promise<R
     await saveCheckpoint(db, input, 'tool', { tool_digest: tool, resumed_delta: resumeStep === 'from_model' ? 1 : 0 });
     await input.after?.('tool');
 
-    const preArtifactFailure = await midRunAuthFailure(db, input);
+    const preArtifactFailure = await midRunAuthFailure(db, input) ?? (overHold ? 'spend_over_hold' : null);
     if (preArtifactFailure !== null) {
       if (!alreadySettled) {
         if (actual) await ledger.settle(reservationId, actual);
@@ -1037,7 +1049,7 @@ async function superviseOwnedRun(db: Database, input: ActiveRunInput): Promise<R
         task_id,lease_epoch,intent_revision,generation_id,artifact_id,disposition,detail,created_at)
       SELECT ?,?,?,?,?,?,?,?,?,?,'PASS','execution_check:ids_match',? WHERE ${authorization.sql}
         AND EXISTS (SELECT 1 FROM execution_runs WHERE run_id=? AND artifact_id=?)
-        AND EXISTS (SELECT 1 FROM budget_reservations WHERE reservation_id=? AND state='settled')
+        AND EXISTS (SELECT 1 FROM budget_reservations WHERE reservation_id=? AND state='settled' AND COALESCE(flag,'')<>'over_budget')
       RETURNING receipt_id`).bind(receiptId, input.run_id, input.attempt_id, VERIFIER, input.principal,
       input.task_id, input.lease_epoch, input.intent_revision, ids.generation_id, ids.artifact_id, Date.now(),
       ...authorization.args, input.run_id, ids.artifact_id, ids.reservation_id),
@@ -1046,7 +1058,9 @@ async function superviseOwnedRun(db: Database, input: ActiveRunInput): Promise<R
       .bind(receiptId, JSON.stringify(trace), input.run_id, receiptId),
   ]);
   if (!finished[0]?.results.length) {
-    const failure = await midRunAuthFailure(db, input) ?? 'completion_authority_changed';
+    const overBudget = await db.prepare(`SELECT 1 AS n FROM budget_reservations WHERE reservation_id=? AND flag='over_budget'`)
+      .bind(ids.reservation_id).first<{ n: number }>();
+    const failure = await midRunAuthFailure(db, input) ?? (overBudget ? 'spend_over_hold' : 'completion_authority_changed');
     const disposition = failure === 'cancel_mid_run' ? 'CANCELED' : 'FAIL';
     const state = disposition === 'CANCELED' ? 'canceled' : 'rejected';
     trace.pop();
@@ -1278,6 +1292,7 @@ export async function settleAgain(
   const artifact = `EXISTS (SELECT 1 FROM messages m JOIN execution_checkpoints cp ON cp.run_id=r.run_id
     JOIN message_current mc ON mc.id=m.id
     WHERE m.id=r.artifact_id AND m.actor_id=r.principal_id AND m.text=cp.model_text AND mc.version=1)`;
+  const overHold = `EXISTS (SELECT 1 FROM budget_reservations WHERE reservation_id=r.reservation_id AND flag='over_budget')`;
   const canceled = `EXISTS (SELECT 1 FROM tasks WHERE id=r.task_id AND state='canceled')
     OR COALESCE((SELECT generation FROM execution_cancels WHERE task_id=r.task_id),0)<>r.cancel_generation`;
   const trace = parseTrace(run.trace_json);
@@ -1291,13 +1306,13 @@ export async function settleAgain(
     db.prepare(`INSERT INTO execution_receipts(receipt_id,run_id,attempt_id,verifier,author_principal,
         task_id,lease_epoch,intent_revision,generation_id,artifact_id,disposition,detail,created_at)
       SELECT ?,r.run_id,r.attempt_id,?,r.principal_id,r.task_id,r.lease_epoch,r.intent_revision,?,r.artifact_id,
-        CASE WHEN ${canceled} THEN 'CANCELED' WHEN r.state='unknown' AND ${auth.sql} AND ${artifact} THEN 'PASS' ELSE 'UNKNOWN' END,
-        CASE WHEN r.artifact_id IS NULL THEN 'reconciled_no_artifact' ELSE 'execution_check:late_cost_settled' END,${DB_NOW}
+        CASE WHEN ${canceled} THEN 'CANCELED' WHEN ${overHold} THEN 'FAIL' WHEN r.state='unknown' AND ${auth.sql} AND ${artifact} THEN 'PASS' ELSE 'UNKNOWN' END,
+        CASE WHEN ${overHold} AND NOT (${canceled}) THEN 'spend_over_hold' WHEN r.artifact_id IS NULL THEN 'reconciled_no_artifact' ELSE 'execution_check:late_cost_settled' END,${DB_NOW}
       FROM execution_runs r WHERE r.run_id=? AND r.state IN ('unknown','sending')
       ON CONFLICT(receipt_id) DO NOTHING`).bind(receiptId, VERIFIER, actual.generation_id, ...auth.args, run.run_id),
     db.prepare(`UPDATE execution_runs SET
-        state=CASE (SELECT disposition FROM execution_receipts WHERE receipt_id=?) WHEN 'PASS' THEN 'settled' WHEN 'CANCELED' THEN 'canceled' ELSE 'unknown' END,
-        failure=CASE (SELECT disposition FROM execution_receipts WHERE receipt_id=?) WHEN 'PASS' THEN NULL WHEN 'CANCELED' THEN 'cancel_mid_run' ELSE CASE WHEN artifact_id IS NULL THEN 'reconciled_no_artifact' ELSE 'stale_result_after_settlement' END END,
+        state=CASE (SELECT disposition FROM execution_receipts WHERE receipt_id=?) WHEN 'PASS' THEN 'settled' WHEN 'CANCELED' THEN 'canceled' WHEN 'FAIL' THEN 'rejected' ELSE 'unknown' END,
+        failure=CASE (SELECT disposition FROM execution_receipts WHERE receipt_id=?) WHEN 'PASS' THEN NULL WHEN 'CANCELED' THEN 'cancel_mid_run' WHEN 'FAIL' THEN 'spend_over_hold' ELSE CASE WHEN artifact_id IS NULL THEN 'reconciled_no_artifact' ELSE 'stale_result_after_settlement' END END,
         generation_id=COALESCE(generation_id,?),receipt_id=?,trace_json=?
       WHERE run_id=? AND state IN ('unknown','sending') AND EXISTS (SELECT 1 FROM execution_receipts WHERE receipt_id=?)`)
       .bind(receiptId, receiptId, actual.generation_id, receiptId, JSON.stringify(trace), run.run_id, receiptId),
