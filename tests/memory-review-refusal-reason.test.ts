@@ -66,10 +66,10 @@ test('an unlisted reviewer is told it is not listed, and nothing is stored', asy
   try {
     await allow(db, 'agent:dots');
     const item = await proposeItem(db, 'agent:grok', input());
-    await assert.rejects(() => reviewItem(db, 'agent:muse', item.id, 'approve', 'Not on the list.', await itemContentDigest(item)), fault(NOT_LISTED));
+    await assert.rejects(async () => reviewItem(db, 'agent:muse', item.id, 'approve', 'Not on the list.', await itemContentDigest(item)), fault(NOT_LISTED));
     const other = await proposeItem(db, 'agent:grok', input({ title: 'Next', body: 'Successor.', valid_from: T1 }));
     const edge = await proposeSupersede(db, 'agent:grok', item.id, other.id);
-    await assert.rejects(() => reviewEdge(db, 'agent:muse', edge.id, 'approve', 'Not on the list.', await edgeContentDigest(edge)), fault(NOT_LISTED));
+    await assert.rejects(async () => reviewEdge(db, 'agent:muse', edge.id, 'approve', 'Not on the list.', await edgeContentDigest(edge)), fault(NOT_LISTED));
     assert.equal(await reviews(db), 0);
     assert.equal((await db.prepare('SELECT review_state FROM memory_items WHERE id=?').bind(item.id).first<{ review_state: string }>())!.review_state, 'pending');
   } finally { await close(); }
@@ -79,7 +79,7 @@ test('an unlisted proposer is told it is not listed first', async () => {
   const { db, close } = await start();
   try {
     const item = await proposeItem(db, 'agent:grok', input());
-    await assert.rejects(() => reviewItem(db, 'agent:grok', item.id, 'approve', 'Mine.', await itemContentDigest(item)), fault(NOT_LISTED));
+    await assert.rejects(async () => reviewItem(db, 'agent:grok', item.id, 'approve', 'Mine.', await itemContentDigest(item)), fault(NOT_LISTED));
     assert.equal(await reviews(db), 0);
   } finally { await close(); }
 });
@@ -89,10 +89,10 @@ test('a listed proposer is told it cannot review its own proposal', async () => 
   try {
     await allow(db, 'agent:grok');
     const item = await proposeItem(db, 'agent:grok', input());
-    await assert.rejects(() => reviewItem(db, 'agent:grok', item.id, 'approve', 'I wrote it.', await itemContentDigest(item)), fault(OWN_PROPOSAL));
+    await assert.rejects(async () => reviewItem(db, 'agent:grok', item.id, 'approve', 'I wrote it.', await itemContentDigest(item)), fault(OWN_PROPOSAL));
     const other = await proposeItem(db, 'agent:dots', input({ title: 'Next', body: 'Successor.', valid_from: T1 }));
     const edge = await proposeSupersede(db, 'agent:grok', item.id, other.id);
-    await assert.rejects(() => reviewEdge(db, 'agent:grok', edge.id, 'approve', 'I wrote it.', await edgeContentDigest(edge)), fault(OWN_PROPOSAL));
+    await assert.rejects(async () => reviewEdge(db, 'agent:grok', edge.id, 'approve', 'I wrote it.', await edgeContentDigest(edge)), fault(OWN_PROPOSAL));
     assert.equal(await reviews(db), 0);
   } finally { await close(); }
 });
@@ -105,12 +105,12 @@ test('a second review is told the target is no longer pending', async () => {
     const item = await proposeItem(db, 'agent:grok', input());
     const digest = await itemContentDigest(item);
     await reviewItem(db, 'agent:dots', item.id, 'approve', 'Once.', digest);
-    await assert.rejects(() => reviewItem(db, 'agent:muse', item.id, 'reject', 'Again.', digest), fault(NOT_PENDING));
+    await assert.rejects(async () => reviewItem(db, 'agent:muse', item.id, 'reject', 'Again.', digest), fault(NOT_PENDING));
     const newer = await proposeItem(db, 'agent:grok', input({ title: 'New', body: 'Successor.', valid_from: T1 }));
     const edge = await proposeSupersede(db, 'agent:grok', item.id, newer.id);
     const edgeDigest = await edgeContentDigest(edge);
     await reviewEdge(db, 'agent:dots', edge.id, 'reject', 'Not yet.', edgeDigest);
-    await assert.rejects(() => reviewEdge(db, 'agent:muse', edge.id, 'approve', 'Too late.', edgeDigest), fault(NOT_PENDING));
+    await assert.rejects(async () => reviewEdge(db, 'agent:muse', edge.id, 'approve', 'Too late.', edgeDigest), fault(NOT_PENDING));
     assert.equal(await reviews(db), 2);
   } finally { await close(); }
 });
@@ -120,7 +120,7 @@ test('a wrong digest keeps its own message ahead of the reviewer checks', async 
   try {
     const item = await proposeItem(db, 'agent:grok', input());
     const wrong = await itemContentDigest({ ...item, body: 'A different body.' });
-    await assert.rejects(() => reviewItem(db, 'agent:muse', item.id, 'approve', 'Stale read.', wrong), fault(DIGEST_ITEM));
+    await assert.rejects(async () => reviewItem(db, 'agent:muse', item.id, 'approve', 'Stale read.', wrong), fault(DIGEST_ITEM));
     assert.equal(await reviews(db), 0);
   } finally { await close(); }
 });
