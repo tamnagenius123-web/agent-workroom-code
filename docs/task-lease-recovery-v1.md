@@ -19,7 +19,12 @@ lease. An explicitly declared builder unit has an immutable lease policy:
 ```
 
 `unit: {"kind":"builder"}` defaults to 40 minutes. An explicit `lease_ms`
-must be a positive integer at most 86,400,000 ms (24 hours). The upper bound
+must be a positive integer at most 86,400,000 ms (24 hours). A `lease_ms`
+above 2,400,000 ms (40 minutes) is accepted only from a creator holding the
+`user` role; any other creator gets `UNIT_LEASE_REQUIRES_USER` (HTTP 403, CLI
+exit 3, nothing written, the idempotency key is not consumed). This holds on
+REST, `/batch` and MCP, and is checked again inside the write transaction.
+Renewal extends the lease but never changes the stored spec. The upper bound
 is an implementation admission limit, not a measured duration or an extension
 of owner permissions. This metadata is separate from a complete executable
 UnitSpec and does not itself supply its tool/check contract.
