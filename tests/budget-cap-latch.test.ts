@@ -48,10 +48,10 @@ async function breached() {
   return { ...f, id, act };
 }
 async function reset(db: Database, directive = 'dir-1', key = 'k-1') {
-  await db.prepare('INSERT OR IGNORE INTO owner_directives (id) VALUES (?)').bind(directive).run();
+  await db.prepare('INSERT OR IGNORE INTO owner_directives (id) VALUES (?)').bind(directive).all();
   const b = await db.prepare('SELECT breach_id FROM budget_cap_breaches ORDER BY seq DESC LIMIT 1').first<{ breach_id: string }>();
   await db.prepare('INSERT INTO budget_cap_resets (breach_id,directive_id,idempotency_key,created_at) VALUES (?,?,?,?)')
-    .bind(b?.breach_id, directive, key, '2026-12-13T00:00:00Z').run();
+    .bind(b!.breach_id, directive, key, '2026-12-13T00:00:00Z').all();
 }
 
 test('B1 settle past the cap records exactly one breach', async t => {
@@ -80,11 +80,11 @@ test('B3 no reset route or tool in the product; triggers keep both tables append
     assert.doesNotMatch(text, /cap[_-]?reset|capreset|budget_cap_resets/i, file);
   }
   const f = await breached(); t.after(f.close);
-  await assert.rejects(f.db.prepare("INSERT INTO budget_cap_resets (breach_id,directive_id,idempotency_key,created_at) SELECT breach_id,'no-such-directive','k-x','t' FROM budget_cap_breaches").run(), /FOREIGN KEY|constraint/i);
+  await assert.rejects(f.db.prepare("INSERT INTO budget_cap_resets (breach_id,directive_id,idempotency_key,created_at) SELECT breach_id,'no-such-directive','k-x','t' FROM budget_cap_breaches").all(), /FOREIGN KEY|constraint/i);
   assert.equal(await count(f.db, 'budget_cap_resets'), 0);
   await reset(f.db);
   for (const sql of ['UPDATE budget_cap_breaches SET seq=9', 'DELETE FROM budget_cap_breaches', "UPDATE budget_cap_resets SET directive_id='x'", 'DELETE FROM budget_cap_resets']) {
-    await assert.rejects(f.db.prepare(sql).run(), /immutable/, sql);
+    await assert.rejects(f.db.prepare(sql).all(), /immutable/, sql);
   }
 });
 
