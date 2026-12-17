@@ -143,6 +143,9 @@ test('isolated-room events deliver unmentioned posts once without exposing text 
   const accepted = (await f.rpc('events/subscribe', request)).body.result?.id;
   assert.ok(accepted);
   assert.equal((await f.rpc('events/subscribe', { ...request, arguments: { room: otherRoom } })).body.error?.code, -32001);
+  const mentionSubscription = (await f.rpc('events/subscribe', subscription())).body.result?.id;
+  assert.ok(mentionSubscription);
+  assert.notEqual(mentionSubscription, accepted);
   await f.db.prepare('INSERT INTO rooms(id) VALUES (?)').bind(otherRoom).run();
   await f.db.prepare('INSERT INTO messages(id,room_id,actor_id,text,format,created_at) VALUES (?,?,?,?,?,?)')
     .bind('other-fixture-msg', otherRoom, 'synthetic:alpha', 'Other room content', 'text', new Date().toISOString()).run();
@@ -156,8 +159,15 @@ test('isolated-room events deliver unmentioned posts once without exposing text 
   assert.deepEqual(event.data, { room: ROOM, message_id: id });
   assertSignature(application[0]!, 9);
 
+  const cancelRequest = {
+    name: DIRECT_MENTION, arguments: { room: ROOM }, delivery: { mode: 'webhook', url: callback },
+  };
+  assert.ok((await f.rpc('events/unsubscribe', cancelRequest)).body.result);
   f.responseStatus(503);
-  await f.post('project-pdf-002', 'Retry fixture');
+  await f.post('project-pdf-002', '@dots Retry fixture');
+  const attempted = f.deliveries.filter(d => !d.verify);
+  assert.equal(attempted.length, 2);
+  assert.equal(attempted[1]!.headers.get('X-MCP-Subscription-Id'), accepted);
   const count = f.deliveries.length;
   await f.db.prepare('UPDATE memberships SET active=0 WHERE principal_id=? AND room_id=?').bind(DOTS, ROOM).run();
   await f.sweep(16_000);
