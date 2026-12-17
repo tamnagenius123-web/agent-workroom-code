@@ -42,6 +42,7 @@ export const MIGRATION_REGISTRY = {
   '0082': { unit: 'G2 execution checkpoints and interrupts (0082_g2_interrupt_resume.sql)', status: 'used' },
   '0083': { unit: 'wrk_ credential usage signal (0083_agent_credential_usage.sql, muse/wrk-usage-audit)', status: 'used' },
   '0084': { unit: 'U8-G6 unit lease generation fence (0084_unit_lease_generation.sql)', status: 'used' },
+  '0086': { unit: 'DUET-WAKE @mention aliases for agent:claude-duet (0086_duet_alias.sql; reservation room_main key claude-duet-claim-duet-wake-20261217-r1). 0085 is held by open PR #52 (ORCH-B2 mem tiers).', status: 'used' },
 } as const;
 export type ReservedMigration = keyof typeof MIGRATION_REGISTRY;
 
