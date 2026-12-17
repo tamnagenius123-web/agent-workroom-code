@@ -87,6 +87,7 @@ const WAKE_KEY_ENV: Record<string, { key: string; url: string }> = {
   'agent:grok': { key: 'GROK_WAKE_KEY', url: 'GROK_WAKE_URL' },
   'agent:dots': { key: 'DOTS_WAKE_KEY', url: 'DOTS_WAKE_URL' },
   'agent:grok-ryan': { key: 'GROK_RYAN_WAKE_TOKEN', url: 'GROK_RYAN_WAKE_URL' },
+  'agent:claude-duet': { key: 'DUET_WAKE_KEY', url: 'DUET_WAKE_URL' },
 };
 
 // Immutable per-invocation auth context: built from this invocation's env and passed explicitly into deliver,

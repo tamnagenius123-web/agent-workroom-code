@@ -338,3 +338,13 @@ test('deliver supports claim-fenced outbox schema and refuses stale completion a
     await app.close();
   }
 });
+
+test('DUET_WAKE_KEY adds Authorization only for agent:claude-duet at the pinned DUET_WAKE_URL', () => {
+  const duetUrl = 'https://agent-workroom-dots-wake.example.workers.dev/duet';
+  assert.deepEqual(wakeAuthHeader(wakeAuthFrom({ DUET_WAKE_KEY: 'u1' }), 'agent:claude-duet', duetUrl), {});
+  const auth = wakeAuthFrom({ DUET_WAKE_KEY: 'u1', DUET_WAKE_URL: duetUrl, DOTS_WAKE_KEY: 'd1', DOTS_WAKE_URL: 'https://agent-workroom-dots-wake.example.workers.dev/wake' });
+  assert.deepEqual(wakeAuthHeader(auth, 'agent:claude-duet', duetUrl), { Authorization: 'Bearer u1' });
+  assert.deepEqual(wakeAuthHeader(auth, 'agent:claude-duet', duetUrl + '?x=1'), {});
+  assert.deepEqual(wakeAuthHeader(auth, 'agent:dots', duetUrl), {});
+  assert.deepEqual(wakeAuthHeader(auth, 'agent:claude', duetUrl), {});
+});
