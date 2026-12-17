@@ -13,11 +13,11 @@ const MAX_ATTEMPTS = 6;
 const enc = new TextEncoder();
 
 // @everyone / @alias (alias table) -> active room members. Sender is never notified of its own message.
-export async function resolveMentions(db: Database, text: string, sender: string) {
+export async function resolveMentions(db: Database, text: string, sender: string, room = ROOM) {
   const tokens = new Set([...text.matchAll(/(?:^|[^\p{L}\p{N}_@.])@([\p{L}\p{N}_-]{1,32})/gu)].map(m => m[1]!.toLowerCase()));
   if (!tokens.size) return [] as { principal_id: string; via: string }[];
   const members = (await db.prepare(`SELECT p.id FROM principals p JOIN memberships m ON m.principal_id=p.id WHERE m.room_id=? AND m.active=1 AND p.active=1`)
-    .bind(ROOM).all<{ id: string }>()).results.map(r => r.id);
+    .bind(room).all<{ id: string }>()).results.map(r => r.id);
   const out = new Map<string, string>();
   if (tokens.has('everyone') || tokens.has('all') || tokens.has('모두')) for (const id of members) out.set(id, 'everyone');
   const aliases = (await db.prepare('SELECT alias,principal_id FROM agent_aliases').all<{ alias: string; principal_id: string }>()).results;
@@ -40,15 +40,21 @@ export async function mentionsFor(db: Database, ids: string[]) {
 
 // Plans mention + outbox rows as statements conditioned on the message row existing, so the caller can put them in
 // the SAME D1 batch as the message insert (transactional outbox). A replay or rejected post inserts nothing.
-export async function planNotify(db: Database, message: { id: string; actor_id: string; text: string; created_at: string }) {
+export async function planNotify(db: Database, message: { id: string; actor_id: string; text: string; created_at: string; room_id?: string }) {
   try { await db.prepare('SELECT 1 FROM webhook_outbox LIMIT 0').all(); } catch (e) { if (missing(e)) return { mentions: [] as string[], deliveries: [] as string[], statements: [] as ReturnType<Database['prepare']>[] }; throw e; }
-  const mentions = await resolveMentions(db, message.text, message.actor_id);
+  const room = message.room_id ?? ROOM;
+  const mentions = await resolveMentions(db, message.text, message.actor_id, room);
   const mentioned = new Set(mentions.map(m => m.principal_id));
-  const hooks = (await db.prepare('SELECT principal_id,all_messages FROM webhooks').all<{ principal_id: string; all_messages: number }>()).results
+  // Legacy subscriptions carry no per-room opt-in and remain scoped to room_main.
+  const hooks = room !== ROOM ? [] : (await db.prepare('SELECT principal_id,all_messages FROM webhooks').all<{ principal_id: string; all_messages: number }>()).results
     .filter(h => h.principal_id !== message.actor_id && (mentioned.has(h.principal_id) || h.all_messages === 1));
   const now = Date.now(), ids: string[] = [];
   const preview = [...message.text.replace(/\s+/g, ' ').trim()].slice(0, 200).join('');
-  const statements = mentions.map(m => db.prepare('INSERT OR IGNORE INTO message_mentions(message_id,principal_id,via,seq) SELECT id,?,?,seq FROM messages WHERE id=?').bind(m.principal_id, m.via, message.id));
+  const statements = mentions.map(m => db.prepare(`INSERT OR IGNORE INTO message_mentions(message_id,principal_id,via,seq)
+    SELECT id,?,?,seq FROM messages WHERE id=? AND room_id=? AND EXISTS (
+      SELECT 1 FROM principals p JOIN memberships membership ON membership.principal_id=p.id
+      WHERE p.id=? AND p.active=1 AND membership.room_id=? AND membership.active=1)`)
+    .bind(m.principal_id, m.via, message.id, room, m.principal_id, room));
   for (const h of hooks) {
     const id = crypto.randomUUID(); ids.push(id);
     const payload = { type: 'workroom.message', delivery_id: id, room: ROOM, message_id: message.id, sender: message.actor_id,
