@@ -132,6 +132,7 @@ export class McpEvents {
       return this.protect(() => this.subscribe(grant, input.data));
     });
     server.setRequestHandler('events/unsubscribe', { params: rpcParams }, raw => {
+      if (!write) throw new ProtocolError(-32001, 'Existing write scope is required to cancel delivery.');
       const input = unsubscribeInput.safeParse(raw);
       if (!input.success) throw new ProtocolError(-32602, 'Invalid subscription parameters.');
       return this.protect(() => this.unsubscribe(grant, input.data));

@@ -240,6 +240,7 @@ test('authenticated MCP discovery and signed direct mention survive restart and 
 
   const unsub = { name: DIRECT_MENTION, arguments: { room: ROOM }, delivery: { mode: 'webhook', url: callback } };
   await f.rpc('events/unsubscribe', unsub, undefined, 'fixture-grant-b');
+  assert.equal((await f.rpc('events/unsubscribe', unsub, 'fixture-dots-read')).body.error?.code, -32001);
   f.responseStatus(410);
   await f.post('fixture-mcp-events-005', '@dots expired receiver');
   f.responseStatus(413);
