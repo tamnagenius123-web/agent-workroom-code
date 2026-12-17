@@ -94,7 +94,7 @@ export function createApp(authenticate: Authenticate, options: AppOptions = {}) 
       const artifacts = env.WRGIT_ENABLED !== '1' ? undefined : options.artifacts ? options.artifacts(env) : env.ARTIFACTS && nativeArtifacts(env.ARTIFACTS);
       const events = options.isolatedEvents?.(env);
       const service = new Workroom(env.DB, principal, ctx ? p => ctx.waitUntil(p) : undefined, wakeAuthFrom(env),
-        wrgitClaim(env, artifacts), events);
+        wrgitClaim(env, artifacts), env.WORKROOM_ADDITIONAL_MESSAGE_ROOM, events);
       await service.authorize();
       const connection = options.connection ? () => options.connection!(env, { principal, write }) : undefined;
       if (url.pathname === '/mcp') {
