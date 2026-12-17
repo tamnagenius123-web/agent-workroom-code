@@ -27,11 +27,30 @@ export class Workroom {
   readonly tasks:Tasks;
   readonly webhooks:Webhooks;
   readonly wake:WakeProofs;
-  constructor(private db: Database, readonly principal: string, private defer?: Defer, private wakeAuth: WakeAuth = NO_WAKE_AUTH, wrgit?: WrgitClaim) { this.webhooks=new Webhooks(db,principal,wakeAuth); this.wake=new WakeProofs(db,principal); this.g2=new Conversation(db,principal,(room,write)=>this.authorize(room,write)); this.tasks=new Tasks(db,principal,(room,write)=>this.authorize(room,write),wrgit); }
+  constructor(private db: Database, readonly principal: string, private defer?: Defer, private wakeAuth: WakeAuth = NO_WAKE_AUTH,
+    wrgit?: WrgitClaim, private additionalMessageRoom?: string) {
+    this.webhooks=new Webhooks(db,principal,wakeAuth);
+    this.wake=new WakeProofs(db,principal);
+    this.g2=new Conversation(db,principal,(room,write)=>this.authorize(room,write));
+    this.tasks=new Tasks(db,principal,(room,write)=>this.authorize(room,write),wrgit);
+  }
 
   get database(): Database { return this.db; }
   async authorize(room = ROOM, write = false): Promise<void> {
-    if (room !== ROOM || !await this.db.prepare(AUTH + (write ? ' AND m.can_post=1' : ''))
+    if (room !== ROOM) throw new Fault('FORBIDDEN', 'Room access denied.', 403);
+    await this.requireMembership(room, write);
+  }
+
+  private async authorizeMessages(room: string, write = false): Promise<void> {
+    // Keep other Workroom surfaces on their existing fixed room contract.
+    if (room !== ROOM && (room !== this.additionalMessageRoom || room === 'room_community' || !/^room_[a-z0-9_]{1,96}$/.test(room))) {
+      throw new Fault('FORBIDDEN', 'Room access denied.', 403);
+    }
+    await this.requireMembership(room, write);
+  }
+
+  private async requireMembership(room: string, write: boolean) {
+    if (!await this.db.prepare(AUTH + (write ? ' AND m.can_post=1' : ''))
       .bind(this.principal, room).first()) {
       throw new Fault('FORBIDDEN', 'Room access denied.', 403);
     }
@@ -60,41 +79,52 @@ export class Workroom {
   }
   // mentions_only uses a separate cursor (mention_cursors) so it never skips ordinary unread messages.
   async unread(input: { room: string; limit: number; peek: boolean; mentions_only?: boolean }) {
-    await this.authorize(input.room);
+    const { room } = input;
+    await this.authorizeMessages(room);
     const table = input.mentions_only ? 'mention_cursors' : 'read_cursors';
-    const cur = await this.db.prepare(`SELECT last_seq FROM ${table} WHERE principal_id=? AND room_id=?`).bind(this.principal, ROOM).first<{ last_seq: number }>();
+    const cur = await this.db.prepare(`SELECT last_seq FROM ${table} WHERE principal_id=? AND room_id=?`).bind(this.principal, room).first<{ last_seq: number }>();
     const after = cur?.last_seq ?? 0;
     const rows = (input.mentions_only
-      ? await this.db.prepare('SELECT c.* FROM message_current c JOIN message_mentions mm ON mm.message_id=c.id AND mm.principal_id=? WHERE c.room_id=? AND c.seq>? ORDER BY c.seq LIMIT ?').bind(this.principal, ROOM, after, input.limit + 1)
-      : this.db.prepare('SELECT * FROM message_current WHERE room_id=? AND seq>? ORDER BY seq LIMIT ?').bind(ROOM, after, input.limit + 1)).all<Message & { seq: number }>();
+      ? this.db.prepare(`SELECT c.* FROM message_current c JOIN message_mentions mm ON mm.message_id=c.id AND mm.principal_id=?
+          WHERE c.room_id=? AND c.seq>? AND EXISTS (${AUTH}) ORDER BY c.seq LIMIT ?`).bind(this.principal, room, after, this.principal, room, input.limit + 1)
+      : this.db.prepare(`SELECT * FROM message_current WHERE room_id=? AND seq>? AND EXISTS (${AUTH}) ORDER BY seq LIMIT ?`)
+        .bind(room, after, this.principal, room, input.limit + 1)).all<Message & { seq: number }>();
     const rowsR = (await rows).results;
     const has_more = rowsR.length > input.limit, page = rowsR.slice(0, input.limit);
     const last = page.length ? page.at(-1)!.seq : after;
-    if (!input.peek && last > after) await this.db.prepare('INSERT INTO '+table+'(principal_id,room_id,last_seq,updated_at) VALUES (?,?,?,?) ON CONFLICT(principal_id,room_id) DO UPDATE SET last_seq=MAX(last_seq,excluded.last_seq),updated_at=excluded.updated_at')
-      .bind(this.principal, ROOM, last, Date.now()).all();
-    if (!input.peek) await recordReads(this.db, this.principal, input.mentions_only ? 'mentions_only' : 'unread', page);
+    let advanced = false;
+    if (!input.peek && last > after) {
+      const row = await this.db.prepare(`INSERT INTO ${table}(principal_id,room_id,last_seq,updated_at)
+        SELECT ?,?,?,? WHERE EXISTS (${AUTH}) ON CONFLICT(principal_id,room_id)
+        DO UPDATE SET last_seq=MAX(last_seq,excluded.last_seq),updated_at=excluded.updated_at RETURNING last_seq`)
+        .bind(this.principal, room, last, Date.now(), this.principal, room).first();
+      if (!row) throw new Fault('FORBIDDEN', 'Room access denied.', 403);
+      advanced = true;
+    }
+    if (!input.peek && room === ROOM) await recordReads(this.db, this.principal, input.mentions_only ? 'mentions_only' : 'unread', page);
     return { data: { messages: await this.withMentions(page.map(({ seq: _, ...m }) => { void _; return m; })) },
-      meta: { count: page.length, has_more, peek: input.peek, mentions_only: !!input.mentions_only, advanced: !input.peek && last > after, first_read: !cur } };
+      meta: { count: page.length, has_more, peek: input.peek, mentions_only: !!input.mentions_only, advanced, first_read: !cur } };
   }
 
   // Oldest first by default. order="desc" pages from the newest message backwards; its cursors
   // use a separate kind so an ascending cursor can never be replayed as a descending one.
   async read(input: Read) {
-    await this.authorize(input.room);
-    const scope={room:input.room};
+    const { room } = input;
+    await this.authorizeMessages(room);
+    const scope={room};
     const desc=input.order==='desc', kind=desc?'room_desc':'room';
     const rows = desc
       ? (await this.db.prepare(`SELECT *
-      FROM message_current WHERE room_id=? AND seq<? ORDER BY seq DESC LIMIT ?`)
-        .bind(ROOM, input.cursor?(await this.g2.cursors.load<{before:number}>(input.cursor,kind,scope)).before:Number.MAX_SAFE_INTEGER, input.limit + 1)
+      FROM message_current WHERE room_id=? AND seq<? AND EXISTS (${AUTH}) ORDER BY seq DESC LIMIT ?`)
+        .bind(room, input.cursor?(await this.g2.cursors.load<{before:number}>(input.cursor,kind,scope,room)).before:Number.MAX_SAFE_INTEGER, this.principal, room, input.limit + 1)
         .all<Message & { seq: number }>()).results
       : (await this.db.prepare(`SELECT *
-      FROM message_current WHERE room_id=? AND seq>? ORDER BY seq LIMIT ?`)
-        .bind(ROOM, input.cursor?(await this.g2.cursors.load<{after:number}>(input.cursor,kind,scope)).after:0, input.limit + 1)
+      FROM message_current WHERE room_id=? AND seq>? AND EXISTS (${AUTH}) ORDER BY seq LIMIT ?`)
+        .bind(room, input.cursor?(await this.g2.cursors.load<{after:number}>(input.cursor,kind,scope,room)).after:0, this.principal, room, input.limit + 1)
         .all<Message & { seq: number }>()).results;
     const has_more = rows.length > input.limit;
     const page = rows.slice(0, input.limit);
-    const next_cursor = has_more ? await this.g2.cursors.save(kind,scope,desc?{before:page.at(-1)!.seq}:{after:page.at(-1)!.seq}):null;
+    const next_cursor = has_more ? await this.g2.cursors.save(kind,scope,desc?{before:page.at(-1)!.seq}:{after:page.at(-1)!.seq},room):null;
     return { data: { messages: await this.withMentions(page.map(({seq:_,...message})=>{void _;return message;})) },
       meta: { next_cursor, has_more } };
   }
@@ -167,22 +197,24 @@ export class Workroom {
     return { data: { ...(standing ? { standing_memory: standing } : {}), ...(om ? { owner_memory: om } : {}), tasks, reviews, handoffs }, meta: {} };
   }
   async mentions(input: { room: string; limit: number }) {
-    await this.authorize(input.room);
-    const rows = (await this.db.prepare('SELECT c.*, mm.via FROM message_current c JOIN message_mentions mm ON mm.message_id=c.id AND mm.principal_id=? WHERE c.room_id=? ORDER BY c.seq DESC LIMIT ?')
-      .bind(this.principal, ROOM, input.limit).all<Message & { seq: number; via: string }>()).results;
+    await this.authorizeMessages(input.room);
+    const rows = (await this.db.prepare(`SELECT c.*, mm.via FROM message_current c JOIN message_mentions mm ON mm.message_id=c.id AND mm.principal_id=?
+      WHERE c.room_id=? AND EXISTS (${AUTH}) ORDER BY c.seq DESC LIMIT ?`)
+      .bind(this.principal, input.room, this.principal, input.room, input.limit).all<Message & { seq: number; via: string }>()).results;
     return { data: { messages: await this.withMentions(rows.map(({ seq: _, ...m }) => { void _; return m; })) }, meta: { count: rows.length } };
   }
 
   async post(input: Post) { return run(this.db, await this.planPost(input)); }
   async planPost(input: Post): Promise<Plan<{ data: Stored; meta: { idempotency_key: string; replayed: boolean } }>> {
-    await this.authorize(input.room, true);
-    const link=await this.g2.postLink(input.room,input.thread_id,input.reply_to_message_id);
+    const { room } = input;
+    await this.authorizeMessages(room, true);
+    const link=await this.g2.postLink(room,input.thread_id,input.reply_to_message_id);
     const hash = await sha256(JSON.stringify({ schema_version: VERSION, room: input.room, text: input.text, format: input.format,
       ...(input.thread_id?{thread_id:input.thread_id,reply_to_message_id:input.reply_to_message_id??null}:{}) }));
     const now = new Date().toISOString();
     const minute = now.slice(0, 16) + ':00.000Z';
     const id = crypto.randomUUID();
-    const data: Stored = { message: { id, room_id: ROOM, actor_id: this.principal,
+    const data: Stored = { message: { id, room_id: room, actor_id: this.principal,
       text: input.text, format: input.format, created_at: now },
       operation: { type: 'message.post', idempotency_key: input.idempotency_key } };
     const args = [this.principal, 'message.post', input.idempotency_key];
@@ -194,26 +226,26 @@ export class Workroom {
         SELECT ?,?,?,?,?,?,? WHERE EXISTS (${AUTH} AND m.can_post=1) AND (${link.sql})
         AND (SELECT count(*) FROM operations WHERE principal_id=? AND created_at>=?) < 60
         ON CONFLICT(principal_id,operation,key) DO NOTHING`)
-        .bind(...args, ROOM, hash, JSON.stringify(data), now, this.principal, ROOM,...link.args, this.principal, minute),
+        .bind(...args, room, hash, JSON.stringify(data), now, this.principal, room,...link.args, this.principal, minute),
       this.db.prepare(`INSERT INTO messages(id,room_id,actor_id,text,format,created_at)
         SELECT ?,?,?,?,?,? FROM operations WHERE principal_id=? AND operation=? AND key=?
         AND json_extract(result_json,'$.message.id')=?`)
-        .bind(id, ROOM, this.principal, input.text, input.format, now, ...args, id),
+        .bind(id, room, this.principal, input.text, input.format, now, ...args, id),
       ...(input.thread_id?[this.db.prepare(`INSERT INTO message_links(message_id,thread_id,reply_to_message_id)
         SELECT ?,?,? FROM messages WHERE id=?`).bind(id,input.thread_id,input.reply_to_message_id??null,id)]:[]),
       this.db.prepare(`INSERT INTO audit(id,principal_id,room_id,action,message_id,created_at)
         SELECT ?,?,?,'message.post',?,? FROM messages WHERE id=?`)
-        .bind(crypto.randomUUID(), this.principal, ROOM, id, now, id),
+        .bind(crypto.randomUUID(), this.principal, room, id, now, id),
       ...notify.statements,
       this.db.prepare(`SELECT request_hash,result_json FROM operations
         WHERE principal_id=? AND operation=? AND key=? AND EXISTS (${AUTH} AND m.can_post=1)`)
-        .bind(...args, this.principal, ROOM),
+        .bind(...args, this.principal, room),
     ];
     const applied = { sql: `EXISTS (SELECT 1 FROM operations WHERE principal_id=? AND operation=? AND key=? AND request_hash=? AND EXISTS (${AUTH} AND m.can_post=1))`,
-      args: [...args, hash, this.principal, ROOM] };
+      args: [...args, hash, this.principal, room] };
     const finish = async (row: Row | undefined) => {
       if (!row) {
-        await this.authorize(input.room, true);
+        await this.authorizeMessages(room, true);
         throw new Fault('RATE_LIMITED', 'Post limit reached; retry the same key later.', 429, 'not_applied', true,
           { retry_after: 60 - new Date().getUTCSeconds() });
       }
@@ -235,9 +267,11 @@ export class Workroom {
 
   async operation(key: string,operation='message.post') {
     await this.authorize();
-    const row = await this.db.prepare('SELECT result_json FROM operations WHERE principal_id=? AND operation=? AND key=?')
-      .bind(this.principal, operation, key).first<{ result_json: string }>();
+    const row = await this.db.prepare('SELECT room_id,result_json FROM operations WHERE principal_id=? AND operation=? AND key=?')
+      .bind(this.principal, operation, key).first<{ room_id: string; result_json: string }>();
     if (!row) throw new Fault('NOT_FOUND', 'No recorded operation for this principal and key.', 404);
+    if (operation === 'message.post') await this.authorizeMessages(row.room_id);
+    else await this.authorize(row.room_id);
     return { data: JSON.parse(row.result_json) as Stored, meta: { idempotency_key: key, replayed: true } };
   }
 }

@@ -91,7 +91,8 @@ export function createApp(authenticate: Authenticate, options: AppOptions = {}) 
       if (!write && url.pathname !== '/mcp' && request.method !== 'GET') throw new Fault('FORBIDDEN', 'Token lacks write scope.', 403);
       // The raw binding is the native namespace. WR-GIT code sees only the adapter, and only with WRGIT_ENABLED=1.
       const artifacts = env.WRGIT_ENABLED !== '1' ? undefined : options.artifacts ? options.artifacts(env) : env.ARTIFACTS && nativeArtifacts(env.ARTIFACTS);
-      const service = new Workroom(env.DB, principal, ctx ? p => ctx.waitUntil(p) : undefined, wakeAuthFrom(env), wrgitClaim(env, artifacts));
+      const service = new Workroom(env.DB, principal, ctx ? p => ctx.waitUntil(p) : undefined, wakeAuthFrom(env),
+        wrgitClaim(env, artifacts), env.WORKROOM_ADDITIONAL_MESSAGE_ROOM);
       await service.authorize();
       const connection = options.connection ? () => options.connection!(env, { principal, write }) : undefined;
       if (url.pathname === '/mcp') {
