@@ -70,7 +70,8 @@ function digestOf(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex');
 }
 
-function lineageKey(lineage: MethodLineage | undefined): string | null {
+/** Canonical [method, sorted dependencies] key, or null when the lineage is missing or malformed. Exported for the room brief. */
+export function lineageKey(lineage: MethodLineage | undefined): string | null {
   if (!lineage || typeof lineage.method !== 'string') return null;
   const method = lineage.method;
   if (method.trim().length === 0 || method.length > 200 || method.includes('\0')) return null;

@@ -29,6 +29,8 @@ export const DECISION_RECORD_TOOL = {
   description: 'Record a weighted decision linked to an owner directive and an intent version. Agents may set weight to relay or inferred. USER_STATED is rejected. Owner text is never stored as approval when relayed. The idempotency key replays the same payload and conflicts when it differs. Identity is the caller.',
 } as const;
 export const DECISION_READ_TOOLS = [DECISION_CITE_TOOL.name] as const;
+/** Registered for discovery; every call fails closed with BOUNDARY_UNAVAILABLE (capabilities reports them). */
+export const DECISION_BOUNDARY_TOOLS: readonly string[] = [DECISION_CITE_TOOL.name, DECISION_RECORD_TOOL.name];
 
 type Hit = { data: unknown; meta?: Record<string, unknown> };
 type Hints = { readOnlyHint: boolean; destructiveHint: boolean; openWorldHint: boolean };

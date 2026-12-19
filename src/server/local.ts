@@ -16,4 +16,4 @@ export default createApp(async request => {
   const principal = token && fixtures[token];
   if (!principal) throw new Fault('UNAUTHENTICATED', 'A synthetic local fixture token is required.', 401);
   return principal;
-});
+}, { mode: 'synthetic-local' });

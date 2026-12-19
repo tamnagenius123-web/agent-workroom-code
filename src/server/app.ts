@@ -4,9 +4,9 @@ import { fileRoute } from './file-routes.ts';
 import { councilResearchRoute, COUNCIL_RESEARCH_READ_TOOLS } from './council-research-wire.ts';
 import { bodySchema, readSchema, operationSchema, keySchema, Fault, ROOM, failure, metadata, type Envelope } from './contracts.ts';
 import type { Env } from './db.ts';
-import { Workroom } from './domain.ts';
+import { Workroom, type RuntimeMode } from './domain.ts';
 import { wakeAuthFrom } from './notify.ts';
-import { mcpHandler } from './mcp.ts';
+import { mcpHandler, registeredToolNames } from './mcp.ts';
 import type { McpEvents } from './mcp-events.ts';
 import { HTML, BROWSER } from '../ui/page.ts';
 import { taskRoute } from './task-routes.ts';
@@ -30,7 +30,7 @@ import { nativeArtifacts } from './wrgit/native-artifacts.ts';
 
 export type Identity = string | { principal: string; write: boolean };
 export type Authenticate = (request: Request, env: Env) => Promise<Identity>;
-export interface AppOptions { connection?: (env: Env, identity: { principal: string; write: boolean }) => Promise<unknown>; ui?: boolean; pre?: (request: Request, env: Env) => Promise<Response | null>; legacy?: (env: Env) => boolean; artifacts?: (env: Env) => ArtifactsBinding | undefined; isolatedEvents?: (env: Env) => McpEvents }
+export interface AppOptions { /** CAP-REAL: declared serving mode; capabilities reports null when absent. */ mode?: RuntimeMode; connection?: (env: Env, identity: { principal: string; write: boolean }) => Promise<unknown>; ui?: boolean; pre?: (request: Request, env: Env) => Promise<Response | null>; legacy?: (env: Env) => boolean; artifacts?: (env: Env) => ArtifactsBinding | undefined; isolatedEvents?: (env: Env) => McpEvents }
 // MCP tools that only read. A principal without write permission may call only these.
 export const READ_TOOLS = new Set(['workroom_capabilities','workroom_connection_capabilities','workroom_whoami','workroom_room_read','workroom_unread','workroom_mentions','workroom_latency_stats','workroom_memory_search','workroom_memory_view','workroom_review_prepare','workroom_context_pack','workroom_brief_get','workroom_memory_recall','workroom_fold_view','workroom_skill_grade','workroom_experience_view','workroom_webhook_get','workroom_wake_proof','workroom_unit_cost_summary','workroom_operation_get','workroom_thread_read','workroom_message_history','workroom_inbox_pull','workroom_room_export','workroom_task_get','workroom_my_queue','workroom_usage_read']);
 for (const name of RECEIPT_READ_TOOLS) READ_TOOLS.add(name);
@@ -105,7 +105,7 @@ export function createApp(authenticate: Authenticate, options: AppOptions = {}) 
         const forwarded = new Request(request.url, { method: 'POST', headers: request.headers, body: text });
         const grant = await events?.grant(request, principal);
         const registerEvents = events && grant ? (server: Parameters<McpEvents['register']>[0]) => events.register(server, grant, write) : undefined;
-        const response = await mcpHandler(service, options.legacy?.(env) ? 'stateless' : 'reject', connection, env, registerEvents).fetch(forwarded);
+        const response = await mcpHandler(service, options.legacy?.(env) ? 'stateless' : 'reject', connection, env, registerEvents, options.mode).fetch(forwarded);
         const secured = new Response(response.body, response);
         for (const [k, v] of Object.entries(headers)) secured.headers.set(k, v);
         return secured;
@@ -148,7 +148,7 @@ export function createApp(authenticate: Authenticate, options: AppOptions = {}) 
       let body: Envelope;
       if(conversation) body=wrapped(conversation);
       else if (connection && request.method === 'GET' && url.pathname === '/connection/capabilities') body = { ok: true, data: await connection(), meta };
-      else if (request.method === 'GET' && url.pathname === '/api/v1/capabilities') body = { ok: true, data: await service.capabilities(), meta };
+      else if (request.method === 'GET' && url.pathname === '/api/v1/capabilities') body = { ok: true, data: await service.capabilities({ mode: options.mode, operations: registeredToolNames(service, env, !!connection) }), meta };
       else if (request.method === 'GET' && url.pathname === '/api/v1/me') body = { ok: true, data: await service.whoami(), meta };
       else if (/^\/api\/v1\/rooms\/[^/]+\/messages$/.test(url.pathname)) {
         const room = decodeURIComponent(url.pathname.split('/')[4]!);
