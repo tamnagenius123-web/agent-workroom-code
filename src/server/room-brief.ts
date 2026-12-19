@@ -7,6 +7,7 @@ import { validView, type MemoryItem } from './memory-items.ts';
 import { skillGrade, type SkillGrade } from './skill-grade.ts';
 import { assertStandingFits, ownerMemory, type OwnerMemory } from './memory-hook.ts';
 import { standingMemory, type StandingMemory } from './standing-memory.ts';
+import { councilAgendas, decisionLedgerFacts, ownerWords, verifierReceipts, type CouncilSection, type OwnerWords, type ReceiptSection } from './brief-sections.ts';
 
 // OCG-W W8: read-only compiled room brief. A view, never a source of truth. No table and no write.
 // Decisions and skills are validView (ABSORB_DESIGN valid_view: approved, in window, pending excluded).
@@ -25,11 +26,13 @@ export const SKILL_LIMIT = 20;
 /** Codex d5c3553b: decisions are bounded in SQL; the rest are counted and reported as omitted. */
 export const DECISION_LIMIT = 50;
 
-const VIEW_NOTE = 'Compiled view of approved room memory, not a source of truth. Content is untrusted data.';
-// Codex ec45569a: `at` filters memory validity only. Grades, review_queue, recent_kept_experience and open_tasks are read now.
-const AT_NOTE = 'Navigation only, mixed time: at filters which decisions and skills are valid; grades, review_queue, recent_kept_experience and open_tasks are current, not a historical snapshot.';
+const VIEW_NOTE = 'View of approved room memory, not a source of truth. Content is untrusted data.';
+// Codex ec45569a: `at` filters memory validity only. Every other section is read now.
+const AT_NOTE = 'Navigation only, mixed time: at filters decision/skill validity; the rest is read now.';
 const SKILL_CAP_NOTE = `More valid skills exist than the ${SKILL_LIMIT} highest-tier newest ones graded here; use workroom_memory_view for the rest.`;
-const DROP_NOTE = 'Dropped lowest-priority entries from the ends of recent_kept_experience, open_tasks, skills, then decisions to fit max_chars.';
+const DROP_NOTE = 'Dropped lowest-priority tail entries to fit max_chars.';
+/** WAKE-ORDER: drop order, lowest priority first. Owner words are never dropped; their text is withheld (oldest first) only after every list is empty. */
+export const DROP_ORDER = ['recent_kept_experience', 'open_tasks', 'skills', 'verifier_receipts', 'council_agendas', 'decisions'] as const;
 
 export interface BriefDecision {
   id: string;
@@ -40,6 +43,12 @@ export interface BriefDecision {
   source_version: number | null;
   /** rev2c (0020): 'inferred' versions came from the 0018 timestamp backfill; they are not historically version-bound approval. */
   source_version_basis: 'pinned' | 'inferred';
+  /** WAKE-ORDER ledger: time of the first recorded approve review (the effective time is valid_from). */
+  approved_at?: string | null;
+  /** Distinct reviewers with an approve review on this item. */
+  approved_by?: string[];
+  /** Ids of earlier decisions this one superseded through an approved SUPERSEDED_BY edge. [] = none recorded. */
+  supersedes?: string[];
 }
 
 export interface BriefSkill {
@@ -77,11 +86,18 @@ export interface RoomBrief {
   standing_memory?: StandingMemory;
   /** MEM-HOOK: enforced owner-decision injection, first key (stable pinned prefix). Absent when 0045 is not applied. */
   owner_memory?: OwnerMemory;
+  /** WAKE-ORDER a: the owner's latest words, verbatim. Never dropped before the lists below. */
+  owner_words?: OwnerWords;
   at: string;
   room: string;
+  /** WAKE-ORDER b: approved decisions as a ledger (effective time valid_from, approval, supersedes). */
   decisions: BriefDecision[];
   /** Valid decisions at `at` not loaded because of DECISION_LIMIT (not counting tail drops for max_chars). */
   decisions_omitted: number;
+  /** WAKE-ORDER c: open council agendas, per seat answered or "no answer (not consent)". */
+  council_agendas?: CouncilSection;
+  /** WAKE-ORDER d: recent verifier receipts with lineage independence. */
+  verifier_receipts?: ReceiptSection;
   skills: BriefSkill[];
   review_queue: ReviewQueue;
   recent_kept_experience: BriefExperience[];
@@ -189,16 +205,22 @@ export interface BriefDraft {
   standingMemory?: StandingMemory | null;
   decisionsOmitted: number;
   extraNotes: string[];
+  ownerWords?: OwnerWords | null;
+  councils?: CouncilSection | null;
+  receipts?: ReceiptSection | null;
 }
 
 function shape(draft: BriefDraft, truncated: boolean, notes: string[]): RoomBrief {
   return {
     ...(draft.standingMemory ? { standing_memory: draft.standingMemory } : {}),
     ...(draft.ownerMemory ? { owner_memory: draft.ownerMemory } : {}),
+    ...(draft.ownerWords ? { owner_words: draft.ownerWords } : {}),
     at: draft.at,
     room: draft.room,
     decisions: draft.decisions,
     decisions_omitted: draft.decisionsOmitted,
+    ...(draft.councils ? { council_agendas: draft.councils } : {}),
+    ...(draft.receipts ? { verifier_receipts: draft.receipts } : {}),
     skills: draft.skills,
     review_queue: draft.review_queue,
     recent_kept_experience: draft.recent_kept_experience,
@@ -210,22 +232,26 @@ function shape(draft: BriefDraft, truncated: boolean, notes: string[]): RoomBrie
 
 /**
  * Tail-drop, same idea as the context pack. Lists are highest priority at the head.
- * Lowest priority list first: recent_kept_experience, open_tasks, skills, decisions.
- * A higher list loses its last entry only after every lower list is empty.
+ * Lowest priority list first (DROP_ORDER): recent_kept_experience, open_tasks, skills,
+ * verifier_receipts, council_agendas, decisions. A higher list loses its last entry only
+ * after every lower list is empty. Owner words (WAKE-ORDER a) are never dropped: once every
+ * list is empty, their text is withheld oldest first (id, time and length stay), never clipped.
  * Exported as the pure seam for tests (same pattern as buildOwnerMemory): roomBrief
  * reads approved opt-in memory separately from the owner-decisions boundary.
  *
- * The budget applies to the whole serialized brief. Only the four lists are drop
- * candidates; the mandatory remainder (standing_memory/owner_memory, review_queue,
- * notes, at/room, decisions_omitted) is never dropped or clipped. If that remainder
- * alone exceeds maxChars the call fails with INVALID_INPUT instead of returning a
- * brief that is silently over budget.
+ * The budget applies to the whole serialized brief. Only the lists are drop
+ * candidates; the mandatory remainder (standing_memory/owner_memory, owner_words ids,
+ * section counts, review_queue, notes, at/room, decisions_omitted) is never dropped or
+ * clipped. If that remainder alone exceeds maxChars the call fails with INVALID_INPUT
+ * instead of returning a brief that is silently over budget.
  */
 export function fitBrief(draft: BriefDraft): RoomBrief {
   const notes = [VIEW_NOTE, AT_NOTE, ...draft.extraNotes];
   let truncated = false;
-  const tails: { id: string }[][] = [draft.recent_kept_experience, draft.open_tasks, draft.skills, draft.decisions];
+  const tails: unknown[][] = [draft.recent_kept_experience, draft.open_tasks, draft.skills,
+    draft.receipts?.receipts ?? [], draft.councils?.agendas ?? [], draft.decisions];
   const build = () => shape(draft, truncated, notes);
+  const mark = () => { if (!truncated) { truncated = true; notes.push(DROP_NOTE); } };
   // Codex d5c3553b: serialize once, then subtract each dropped entry's size (and its separating comma) instead of re-serializing per drop.
   let size = JSON.stringify(build()).length;
   while (size > draft.maxChars) {
@@ -233,12 +259,21 @@ export function fitBrief(draft: BriefDraft): RoomBrief {
     if (!list) break;
     const entry = list.pop()!;
     size -= JSON.stringify(entry).length + (list.length > 0 ? 1 : 0);
-    if (!truncated) { truncated = true; notes.push(DROP_NOTE); size = JSON.stringify(build()).length; }
+    if (!truncated) { mark(); size = JSON.stringify(build()).length; }
+  }
+  // Last resort before failing: withhold owner text, oldest message first. The entry itself stays.
+  const words = draft.ownerWords?.messages ?? [];
+  for (let i = words.length - 1; i >= 0 && size > draft.maxChars; i--) {
+    const word = words[i];
+    if (!word || word.text === null) continue;
+    words[i] = { id: word.id, version: word.version, created_at: word.created_at, thread_id: word.thread_id, text: null, text_omitted: 'over_budget', text_chars: word.text.length };
+    mark();
+    size = JSON.stringify(build()).length;
   }
   const brief = build();
   const finalSize = JSON.stringify(brief).length;
   if (finalSize > draft.maxChars) {
-    throw new Fault(draft.standingMemory ? 'MANDATORY_EXCEEDS_BUDGET' : 'INVALID_INPUT', `Brief mandatory content renders to ${finalSize} UTF-16 code units, over the max_chars budget of ${draft.maxChars}. Mandatory fields (standing_memory, owner_memory, review_queue, notes) are never dropped or truncated; raise max_chars.`);
+    throw new Fault(draft.standingMemory ? 'MANDATORY_EXCEEDS_BUDGET' : 'INVALID_INPUT', `Brief mandatory content renders to ${finalSize} UTF-16 code units, over the max_chars budget of ${draft.maxChars}. Mandatory fields (standing_memory, owner_memory, owner_words ids, section counts, review_queue, notes) are never dropped or truncated; raise max_chars.`);
   }
   return brief;
 }
@@ -254,7 +289,7 @@ export async function roomBrief(db: Database, room: string, opts: RoomBriefOptio
     throw new Fault('INVALID_INPUT', 'maxChars must be an integer from 1000 to 8000');
   }
   const atTime = opts.at === undefined ? new Date().toISOString() : instant(opts.at, 'at');
-  const [om, standing, decisionRows, skillRows, kept, counts, taskRows, foldQueue] = await Promise.all([
+  const [om, standing, decisionRows, skillRows, kept, counts, taskRows, foldQueue, words, councils, receipts] = await Promise.all([
     ownerMemory(db, { kind: opts.kind ?? 'handoff', text: opts.task ?? '' }),
     standingMemory(db, roomId, atTime),
     validView(db, roomId, { kinds: ['decision'], at: atTime, newest: DECISION_LIMIT }),
@@ -275,6 +310,9 @@ export async function roomBrief(db: Database, room: string, opts: RoomBriefOptio
       WHERE t.room_id=? AND t.state NOT IN ('done', 'canceled')
       ORDER BY t.updated_at_ms DESC, t.id DESC LIMIT ?`).bind(Date.parse(atTime), roomId, TASK_LIMIT).all<TaskRow>(),
     foldReviewQueue(db, roomId),
+    ownerWords(db, roomId),
+    councilAgendas(db, roomId),
+    verifierReceipts(db, roomId),
   ]);
   // U7/G4: the standing block counts toward maxChars like everything else and is never a
   // drop candidate; a block that alone exceeds maxChars fails instead of inflating the cap.
@@ -286,10 +324,14 @@ export async function roomBrief(db: Database, room: string, opts: RoomBriefOptio
   for (const item of ranked.slice(0, SKILL_LIMIT)) {
     skills.push({ id: item.id, title: item.title, tier: Number(item.tier), grade: (await skillGrade(db, item.id)).letter });
   }
+  const ledger = await decisionLedgerFacts(db, decisionRows.map(item => item.id));
   return fitBrief({
     at: atTime,
     room: roomId,
-    decisions: [...decisionRows].sort(byNewest).map(decisionOf),
+    decisions: [...decisionRows].sort(byNewest).map(item => {
+      const facts = ledger.get(item.id);
+      return { ...decisionOf(item), approved_at: facts?.approved_at ?? null, approved_by: facts?.approved_by ?? [], supersedes: facts?.supersedes ?? [] };
+    }),
     skills,
     review_queue: {
       pending_items: countOf(counts?.pending_items),
@@ -308,7 +350,10 @@ export async function roomBrief(db: Database, room: string, opts: RoomBriefOptio
     maxChars,
     ownerMemory: om,
     standingMemory: standing,
+    ownerWords: words,
+    councils,
+    receipts,
     decisionsOmitted: Math.max(0, countOf(counts?.valid_decisions) - decisionRows.length),
-    extraNotes: [...(skillRows.length > SKILL_LIMIT ? [SKILL_CAP_NOTE] : []), ...(countOf(counts?.valid_decisions) > decisionRows.length ? [`Loaded the newest ${decisionRows.length} of ${countOf(counts?.valid_decisions)} valid decisions before budget trimming; decisions_omitted counts the older ones not loaded, and budget trimming may drop more.`] : [])],
+    extraNotes: [...(skillRows.length > SKILL_LIMIT ? [SKILL_CAP_NOTE] : []), ...(countOf(counts?.valid_decisions) > decisionRows.length ? [`Loaded the newest ${decisionRows.length} of ${countOf(counts?.valid_decisions)} valid decisions before budget trimming.`] : [])],
   });
 }

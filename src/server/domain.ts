@@ -3,6 +3,8 @@ import { proposeItem, proposePromotion, promotionChain, proposeSupersede, validV
 import { reviewItem, reviewEdge, prepareReview, reviewsAwaiting, unknownItem, unknownEdge } from './memory-review.ts';
 import { contextPack, fitContextData } from './context-pack.ts';
 import { roomBrief } from './room-brief.ts';
+import { connectionSignals } from './capability-signals.ts';
+import { DECISION_BOUNDARY_TOOLS } from './decisions.ts';
 import { ownerMemory } from './memory-hook.ts';
 import { standingMemory } from './standing-memory.ts';
 import { proposeFold, reviewFold, reviewFoldEdge, foldView } from './fold.ts';
@@ -20,6 +22,10 @@ import type { McpEvents } from './mcp-events.ts';
 import { Webhooks, deliver, mentionsFor, planNotify, NO_WAKE_AUTH, type Defer, type WakeAuth } from './notify.ts';
 import { WakeProofs } from './wake.ts';
 import { run, sha256, type Plan, type Row } from './mutations.ts';
+
+/** How this process serves the workroom, as declared by its entry point (worker.ts / local.ts). */
+export type RuntimeMode = 'hosted' | 'synthetic-local';
+export interface CapabilityContext { mode?: RuntimeMode; operations?: readonly string[] }
 
 // Used both outside and inside the mutation transaction; no cached grants.
 
@@ -57,11 +63,27 @@ export class Workroom {
     }
   }
 
-  async capabilities() {
+  // CAP-REAL: every field is measured or says it is not. operations is the tool list the serving
+  // MCP server actually registered (the caller passes it); mode is what the entry point declared.
+  async capabilities(context: CapabilityContext = {}) {
     await this.authorize();
-    return { schema_version: VERSION, room_id: ROOM, mode: 'synthetic-local',
-      operations: ['capabilities', 'whoami', 'room.read', 'room.unread', 'room.mentions', 'webhook.set', 'webhook.get', 'webhook.delete', 'webhook.test', 'message.post', 'operation.get','thread.create','thread.read','message.revise','message.history','inbox.pull','inbox.ack','room.export','task.create','task.get','task.claim','task.renew','task.submit','task.cancel','task.approve','task.request_changes'],
-      agents_connected: false, hosted_auth_verified: false,
+    const signals = await connectionSignals(this.db, ROOM);
+    const mode = context.mode ?? null;
+    const operations = context.operations ? [...new Set(context.operations)].sort() : null;
+    return { schema_version: VERSION, room_id: ROOM,
+      mode,
+      mode_basis: mode ? 'declared by the serving entry point' : 'not measured: the serving entry point did not declare a mode',
+      operations,
+      operations_basis: operations ? 'tools registered on the serving MCP server' : 'not measured: no MCP tool registry was passed',
+      // Registered so discovery works, but every call fails closed with BOUNDARY_UNAVAILABLE in this repo.
+      operations_boundary_unavailable: operations ? DECISION_BOUNDARY_TOOLS.filter(name => operations.includes(name)) : null,
+      agents_connected: signals.agents_connected,
+      agents_connected_basis: signals.agents_connected_basis,
+      connections: signals,
+      hosted_auth_verified: mode === 'hosted' ? true : mode === 'synthetic-local' ? false : null,
+      hosted_auth_basis: mode === 'hosted' ? 'measured: this request passed hosted (G5) bearer authentication'
+        : mode === 'synthetic-local' ? 'measured: synthetic local fixture auth; hosted auth is not in use'
+          : 'not measured: the serving entry point did not declare its auth mode',
       limits: { text_bytes: 32768, page_default: 50, page_max: 100, posts_per_minute: 60 } };
   }
   async whoami() {

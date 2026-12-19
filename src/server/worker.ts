@@ -13,7 +13,7 @@ import { claimUnitId, shadowClaim, type ShadowEnv } from './decision-shadow.ts';
 // Production: G5 hosted OAuth through the G4 authority. Missing configuration => 503 AUTH_NOT_CONFIGURED.
 // Owner intent writes run before G5. An agent bearer token never reaches them.
 const app = createApp((request, env) => g5Authenticate(request, env as G5Env), {
-  ui: false, connection: (env, identity) => g5Capabilities(env as G5Env, identity),
+  ui: false, mode: 'hosted', connection: (env, identity) => g5Capabilities(env as G5Env, identity),
   pre: async (request, env) => (await telegramWebhook(request, env as TelegramEnv, {
     postAsOwner: async (text, key) => { await new Workroom(env.DB, 'user:minsung', undefined, wakeAuthFrom(env)).post(postSchema.parse({ schema_version: '1', room: ROOM, text, format: 'markdown', idempotency_key: key })); },
     fetch: (url, init) => fetch(url, init),

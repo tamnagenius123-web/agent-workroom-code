@@ -24,8 +24,10 @@ const taskOperations=['task.create','task.claim','task.renew','task.submit','tas
 const taskStored=taskBundle.extend({operation:operationInfo.extend({type:z.enum(taskOperations)})});
 const dataSchemas: Record<string, z.ZodType> = {
   capabilities: z.object({ schema_version: z.literal(VERSION), room_id: z.literal(ROOM),
-    mode: z.literal('synthetic-local'), operations: z.array(z.string()), agents_connected: z.boolean(),
-    hosted_auth_verified: z.boolean(), limits: z.object({ text_bytes: z.number().int().positive(),
+    // CAP-REAL: an unmeasured value is null with a *_basis reason, never false.
+    mode: z.enum(['hosted', 'synthetic-local']).nullable(), mode_basis: z.string(),
+    operations: z.array(z.string()).nullable(), agents_connected: z.boolean().nullable(), agents_connected_basis: z.string(),
+    hosted_auth_verified: z.boolean().nullable(), hosted_auth_basis: z.string(), limits: z.object({ text_bytes: z.number().int().positive(),
       page_default: z.number().int().positive(), page_max: z.number().int().positive(),
       posts_per_minute: z.number().int().positive() }).passthrough(),
   }).passthrough(),
