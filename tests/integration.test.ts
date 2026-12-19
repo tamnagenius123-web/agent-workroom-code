@@ -12,7 +12,7 @@ import type { Message, Meta, Stored } from '../src/server/contracts.ts';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 
 interface Api {
-  ok: boolean; data: Stored & { messages: Message[]; principal_id: string; can_post: boolean; agents_connected: boolean };
+  ok: boolean; data: Stored & { messages: Message[]; principal_id: string; can_post: boolean; agents_connected: boolean | null; agents_connected_basis: string; mode: string | null; operations: string[] | null; hosted_auth_verified: boolean | null };
   meta: Meta; error: { code: string; outcome: string; retry_after: number };
 }
 let app: Awaited<ReturnType<typeof harness>>;
@@ -184,9 +184,15 @@ test('bounded pagination, invalid inputs and hostile Markdown remain literal sav
 
 test('CLI stdout/exit codes and stdin/file data agree with REST/MCP', async () => {
   const who = await cli(['whoami']); assert.equal(who.code, 0); assert.equal(who.body.data.principal_id, 'synthetic:alpha'); assert.equal(who.stderr, '');
-  assert.equal((await cli(['capabilities'])).body.data.agents_connected, false);
   const args = ['message','post','--room','room_main','--stdin','--idempotency-key','cli-cross-001'];
   const posted = await cli(args, 'CLI via stdin'); assert.equal(posted.code, 0);
+  // CAP-REAL: capabilities reports the declared mode, the real tool registry, and a measured connection signal.
+  const caps = (await cli(['capabilities'])).body.data;
+  assert.equal(caps.mode, 'synthetic-local');
+  assert.equal(caps.hosted_auth_verified, false);
+  assert.equal(caps.agents_connected, true, caps.agents_connected_basis);
+  const listed = await rpc('tools/list');
+  assert.deepEqual(caps.operations, listed.body.result.tools.map(t => t.name).sort());
   const rest = await post('cli-cross-001', 'CLI via stdin'); assert.deepEqual(posted.body.data, rest.body.data);
   const mcp = await rpc('tools/call', { name: 'workroom_operation_get', arguments: { schema_version: '1', operation: 'message.post', idempotency_key: 'cli-cross-001' } });
   assert.deepEqual(mcp.body.result.structuredContent.data, posted.body.data);

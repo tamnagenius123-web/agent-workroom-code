@@ -125,7 +125,10 @@ test('a pending decision never appears and an approved one keeps source_version'
     assert.equal(top.source_version, newer.source_version);
     assert.equal(top.source_version, 1);
     assert.equal(brief.decisions[1]?.source_version, older.source_version);
-    assert.deepEqual(Object.keys(top), ['id', 'title', 'valid_from', 'valid_until', 'source_message_id', 'source_version', 'source_version_basis']);
+    assert.deepEqual(Object.keys(top), ['id', 'title', 'valid_from', 'valid_until', 'source_message_id', 'source_version', 'source_version_basis', 'approved_at', 'approved_by', 'supersedes']);
+    assert.deepEqual(top.approved_by, ['agent:dots']);
+    assert.equal(typeof top.approved_at, 'string');
+    assert.deepEqual(top.supersedes, []);
     const text = JSON.stringify(brief);
     assert.equal(text.includes('BODY_ONLY_'), false);
     assert.equal(text.includes('Pending decision'), false);
@@ -151,6 +154,8 @@ test('a superseded decision is excluded, and at before the supersede shows the o
     const later = await roomBrief(db, ROOM, { at: '2026-10-23T09:00:00+09:00', maxChars: 4000 });
     assert.equal(later.at, AT);
     assert.deepEqual(ids(later.decisions), ['dec-new']);
+    // WAKE-ORDER ledger: the approved SUPERSEDED_BY edge names the decision it replaced.
+    assert.deepEqual(later.decisions[0]?.supersedes, ['dec-old']);
     assert.equal(later.decisions[0]?.source_version, neu.source_version);
     assert.equal(JSON.stringify(later).includes('OLD_BODY_SENTINEL'), false);
     assert.equal(JSON.stringify(later).includes('Pending gateway rule'), false);
@@ -398,5 +403,17 @@ test('decisions are bounded in SQL with explicit omission metadata (Codex d5c355
     const early = await roomBrief(db, ROOM, { at: new Date(Date.parse(T0) + 10 * 60_000).toISOString(), maxChars: 8000 });
     assert.equal(early.decisions_omitted, 0);
     assert.equal(early.decisions.length, 11); // valid_from <= at includes n = 0..10
+  } finally { await close(); }
+});
+
+test('WAKE-ORDER: a section whose table is absent is not measured (null counts), which is not the same as 0', async () => {
+  const { db, close } = await start();
+  try {
+    // This harness stops at migration 0025: council_records (0030) and verifier_receipts (0029) do not exist.
+    const brief = await roomBrief(db, ROOM, { at: AT, maxChars: 4000 });
+    assert.deepEqual(brief.council_agendas, { measured: false, not_measured: 'table absent', open_total: null, agendas: [] });
+    assert.deepEqual(brief.verifier_receipts, { measured: false, not_measured: 'table absent', total: null, pass: null, hold: null, receipts: [] });
+    assert.deepEqual(brief.owner_words, { owner_principal_id: 'user:minsung', total: 0, messages: [] });
+    assert.deepEqual(Object.keys(brief).slice(0, 5), ['owner_words', 'at', 'room', 'decisions', 'decisions_omitted']);
   } finally { await close(); }
 });
