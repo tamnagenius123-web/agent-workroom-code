@@ -262,7 +262,7 @@ test('budget: lists drop lowest priority first; owner words are never dropped an
     // A higher-priority list loses entries only after every lower one is empty.
     let blocked = false;
     for (const key of DROP_ORDER) {
-      const kept = listOf(brief, key).length, total = listOf(full, key).length;
+      const kept: number = listOf(brief, key).length, total: number = listOf(full, key).length;
       if (blocked) assert.equal(kept, total, `${key} dropped before a lower list emptied at ${budget}`);
       if (kept > 0) blocked = true;
       if (kept > 0 && kept < total) sawPartialDrop = true;
